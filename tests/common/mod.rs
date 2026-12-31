@@ -11,9 +11,9 @@ pub fn anchor(k: i64) -> Vec<i16> {
 }
 
 pub fn samples(prefix_ms: usize, gap_ms: usize) -> Vec<i16> {
-    let mut result = vec![123; prefix_ms * 8];
+    let mut result = vec![0; prefix_ms * 8];
     result.extend(anchor(1));
-    result.extend(vec![-456; gap_ms * 8]);
+    result.extend(vec![0; gap_ms * 8]);
     result.extend(anchor(2));
     result
 }

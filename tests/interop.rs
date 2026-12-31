@@ -11,7 +11,24 @@ use std::{
 };
 
 use common::{samples, write_wav};
+use serde::Deserialize;
 use serde_json::{Value, json};
+use soundskip::Manifest;
+
+#[derive(Deserialize)]
+struct Matching {
+    response: PathBuf,
+    cases: Vec<MatchingCase>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MatchingCase {
+    name: String,
+    prefix_ms: usize,
+    ad_ms: usize,
+    resolved_ms: Vec<[u32; 2]>,
+}
 
 struct Server(Child);
 
@@ -82,8 +99,20 @@ fn get(mut stream: TcpStream, episode: &str) -> (u16, String) {
 #[ignore = "requires SOUNDSKIP_SERVER and SOUNDSKIP_PROTOCOL_FIXTURE"]
 fn cli_mark_http_lookup_and_local_resolution() {
     let server_binary = input("SOUNDSKIP_SERVER");
-    let fixture: Value =
-        serde_json::from_slice(&fs::read(input("SOUNDSKIP_PROTOCOL_FIXTURE")).unwrap()).unwrap();
+    let fixture_path = input("SOUNDSKIP_PROTOCOL_FIXTURE");
+    let fixture = Manifest::from_json(&fs::read_to_string(&fixture_path).unwrap()).unwrap();
+    let examples = fixture_path.parent().unwrap();
+    let matching: Matching =
+        serde_json::from_slice(&fs::read(examples.join("matching.json")).unwrap()).unwrap();
+    assert_eq!(
+        examples.join(&matching.response).canonicalize().unwrap(),
+        fixture_path,
+        "matching.json must reference the explicit protocol fixture"
+    );
+    assert!(
+        !matching.cases.is_empty(),
+        "matching.json must contain cases"
+    );
     let dir = tempfile::tempdir().unwrap();
     let reference = dir.path().join("reference.wav");
     let annotations = dir.path().join("annotations");
@@ -99,7 +128,10 @@ fn cli_mark_http_lookup_and_local_resolution() {
         "--end-ms",
         "4000",
     ]);
-    assert_eq!(serde_json::from_slice::<Value>(&marked).unwrap(), fixture);
+    assert_eq!(
+        Manifest::from_json(std::str::from_utf8(&marked).unwrap()).unwrap(),
+        fixture
+    );
     fs::write(annotations.join("demo.json"), marked).unwrap();
 
     let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -129,21 +161,14 @@ fn cli_mark_http_lookup_and_local_resolution() {
     };
     let (status, body) = get(stream, "demo");
     assert_eq!(status, 200);
-    assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), fixture);
+    assert_eq!(Manifest::from_json(&body).unwrap(), fixture);
     let response = dir.path().join("response.json");
     fs::write(&response, body).unwrap();
     assert_eq!(get(TcpStream::connect(address).unwrap(), "missing").0, 404);
 
-    for (name, prefix, gap, interval) in [
-        ("reference", 1_000, 2_000, Some((2_000, 4_000))),
-        ("earlier", 250, 2_000, Some((1_250, 3_250))),
-        ("later", 1_500, 2_000, Some((2_500, 4_500))),
-        ("longer", 250, 3_000, Some((1_250, 4_250))),
-        ("shorter", 1_230, 500, Some((2_230, 2_730))),
-        ("no-fill", 250, 0, None),
-    ] {
-        let listener = dir.path().join(format!("{name}.wav"));
-        write_wav(&listener, &samples(prefix, gap));
+    let listener = dir.path().join("listener.wav");
+    for case in matching.cases {
+        write_wav(&listener, &samples(case.prefix_ms, case.ad_ms));
         let resolved = cli(&[
             "resolve",
             listener.to_str().unwrap(),
@@ -152,15 +177,17 @@ fn cli_mark_http_lookup_and_local_resolution() {
             "--annotations",
             response.to_str().unwrap(),
         ]);
-        let segments: Vec<_> = interval
-            .map(|(start, end)| json!({"category":"sponsor", "startMs":start, "endMs":end}))
-            .into_iter()
+        let segments: Vec<_> = case
+            .resolved_ms
+            .iter()
+            .map(|[start, end]| json!({"category":"sponsor", "startMs":start, "endMs":end}))
             .collect();
         assert_eq!(
             serde_json::from_slice::<Value>(&resolved).unwrap(),
             json!({"version":0, "episodeKey":"demo", "segments":segments}),
-            "{name}"
+            "{}",
+            case.name
         );
-        println!("PASS: {name}");
+        println!("PASS: {}", case.name);
     }
 }
