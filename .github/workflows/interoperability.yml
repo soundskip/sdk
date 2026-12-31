@@ -1,0 +1,57 @@
+name: Interoperability
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 6 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  interoperability:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out protocol main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: soundskip/protocol
+          ref: main
+          path: protocol
+          persist-credentials: false
+      - name: Check out SDK main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: soundskip/sdk
+          ref: main
+          path: sdk
+          persist-credentials: false
+      - name: Check out server main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: soundskip/server
+          ref: main
+          path: server
+          persist-credentials: false
+      - name: Record tested revisions
+        run: |
+          for repo in protocol sdk server; do
+            printf '%s: ' "$repo"
+            git -C "$repo" rev-parse HEAD
+          done
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server/go.mod
+          cache: false
+      - name: Set up stable Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Build server
+        working-directory: server
+        run: go build -trimpath -o "$GITHUB_WORKSPACE/soundskip-server" ./cmd/soundskip-server
+      - name: Check interoperability
+        working-directory: sdk
+        env:
+          SOUNDSKIP_SERVER: ${{ github.workspace }}/soundskip-server
+          SOUNDSKIP_PROTOCOL_FIXTURE: ${{ github.workspace }}/protocol/examples/demo.json
+        run: cargo +stable test --locked --test interop -- --ignored --nocapture

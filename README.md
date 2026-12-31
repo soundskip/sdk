@@ -35,23 +35,10 @@ exit status and no result on stdout.
 
 ## Matching and validation
 
-`pcm8k-sha256-v0` hashes the 8,000 signed 16-bit little-endian samples immediately
-before `[startMs,endMs)` and the 8,000 immediately after it, without a WAV header.
-The episode key is caller-supplied ASCII matching `[a-z0-9][a-z0-9_-]{0,63}`.
-Reference times are decimal integers on a 10 ms grid with
-`1000 <= startMs < endMs <= 86400000`. Only `sponsor` segments, version `0`, and
-lowercase 64-character hex digests are accepted. Unknown, duplicate, and missing
-fields, fractional numbers, and exponent notation are rejected. Empty segment
-arrays are valid.
-
-Resolution searches the listener's 10 ms grid. Each anchor must occur exactly
-once in the whole file, in order, without overlapping the other anchor. This SDK
-limits local listener boundaries to 24 hours; this output limit is SDK-specific,
-not a protocol requirement. Zero-length gaps are omitted before checking for
-overlap. Results are sorted by local time; overlapping nonempty intervals decline
-the whole resolution. Missing or repeated anchors fail even if reference times
-would fit.
-There is no timestamp fallback or approximate matching.
+The [Soundskip v0 specification](https://github.com/soundskip/protocol/blob/main/SPEC.md)
+is the source of truth for the wire contract, validation, exact-window PCM
+matching, and shared fixtures. This SDK limits local listener boundaries to
+24 hours and returns results sorted by local time.
 
 The library exposes `PcmAudio::read_wav`, `PcmAudio::from_samples`, `mark`,
 `Manifest::from_json`, and `resolve`. `from_samples` assumes mono 8 kHz input;
@@ -76,8 +63,29 @@ Tests cover the shared digests, earlier/later shifts, variable/empty gaps,
 repeated/missing/off-grid anchors, overlaps, strict JSON, WAV validation, and CLI
 success/error output using deterministic synthetic audio.
 
+The optional [interoperability workflow](.github/workflows/interoperability.yml)
+checks the public SDK, server, and protocol `main` branches weekly and on manual
+request. To run the same test with a built Go server and protocol fixtures:
+
+```sh
+SOUNDSKIP_SERVER=/path/to/soundskip-server \
+SOUNDSKIP_PROTOCOL_FIXTURE=/path/to/protocol/examples/demo.json \
+cargo test --locked --test interop -- --ignored --nocapture
+```
+
+The test reads the explicit protocol `examples/demo.json` and its adjacent
+`matching.json` at runtime. It checks marking, HTTP lookup and 404, then resolves
+the matching cases using temporary synthetic WAVs and loopback HTTP. Normal
+`cargo test` skips it.
+
 ## Offline experiments
 
 [MP3 packet identity](experiments/mp3-packets.md) tests frame-preserving edits
 against independent encodes using local synthetic noise. It is separate from
 the WAV-only SDK and does not change the v0 protocol.
+
+## License
+
+Unless noted otherwise, this repository is licensed under either
+[MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Dependencies
+and other Soundskip repositories have their own licenses.
