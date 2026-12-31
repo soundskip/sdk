@@ -76,8 +76,27 @@ Tests cover the shared digests, earlier/later shifts, variable/empty gaps,
 repeated/missing/off-grid anchors, overlaps, strict JSON, WAV validation, and CLI
 success/error output using deterministic synthetic audio.
 
+The optional [interoperability workflow](.github/workflows/interoperability.yml)
+checks the public SDK, server, and protocol `main` branches weekly and on manual
+request. To run the same test with a built Go server and a protocol demo fixture:
+
+```sh
+SOUNDSKIP_SERVER=/path/to/soundskip-server \
+SOUNDSKIP_PROTOCOL_FIXTURE=/path/to/protocol/examples/demo.json \
+cargo test --locked --test interop -- --ignored --nocapture
+```
+
+The test uses temporary synthetic WAVs and loopback HTTP; normal `cargo test`
+skips it. It checks marking, HTTP lookup and 404, shifts, variable gaps, and no-fill.
+
 ## Offline experiments
 
 [MP3 packet identity](experiments/mp3-packets.md) tests frame-preserving edits
 against independent encodes using local synthetic noise. It is separate from
 the WAV-only SDK and does not change the v0 protocol.
+
+## License
+
+The SDK source, examples, and tests are licensed under either
+[MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Dependencies
+and other Soundskip repositories have their own licenses.
