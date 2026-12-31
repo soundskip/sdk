@@ -45,10 +45,12 @@ fields, fractional numbers, and exponent notation are rejected. Empty segment
 arrays are valid.
 
 Resolution searches the listener's 10 ms grid. Each anchor must occur exactly
-once in the whole file, in order, without overlapping the other anchor. Local
-boundaries must be at most 24 hours. Results are sorted by local time;
-overlapping intervals decline the whole resolution. A zero-length gap produces
-no segment. Missing or repeated anchors fail even if reference times would fit.
+once in the whole file, in order, without overlapping the other anchor. This SDK
+limits local listener boundaries to 24 hours; this output limit is SDK-specific,
+not a protocol requirement. Zero-length gaps are omitted before checking for
+overlap. Results are sorted by local time; overlapping nonempty intervals decline
+the whole resolution. Missing or repeated anchors fail even if reference times
+would fit.
 There is no timestamp fallback or approximate matching.
 
 The library exposes `PcmAudio::read_wav`, `PcmAudio::from_samples`, `mark`,

@@ -158,6 +158,27 @@ fn resolves_multiple_segments_in_local_order_and_rejects_overlap() {
 }
 
 #[test]
+fn empty_local_segment_inside_positive_segment_is_omitted() {
+    let reference: Vec<_> = [1, 2, 3, 6, 4, 5].into_iter().flat_map(anchor).collect();
+    let reference = PcmAudio::from_samples(&reference);
+    let mut manifest = mark(&reference, "demo", 1_000, 5_000).unwrap();
+    manifest
+        .segments
+        .extend(mark(&reference, "demo", 3_000, 4_000).unwrap().segments);
+    let listener: Vec<_> = [1, 2, 3, 4, 5].into_iter().flat_map(anchor).collect();
+
+    let resolved = resolve(&PcmAudio::from_samples(&listener), "demo", &manifest).unwrap();
+    assert_eq!(
+        resolved
+            .segments
+            .iter()
+            .map(|s| (s.category.as_str(), s.start_ms, s.end_ms))
+            .collect::<Vec<_>>(),
+        vec![("sponsor", 1_000, 4_000)]
+    );
+}
+
+#[test]
 fn touching_local_segments_are_allowed() {
     let mut track = vec![123; 8_000];
     track.extend(anchor(1));

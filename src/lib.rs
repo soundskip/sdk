@@ -243,6 +243,7 @@ pub fn resolve(
             end_ms: end_ms as u32,
         });
     }
+    intervals.retain(|s| s.start_ms != s.end_ms);
     intervals.sort_by_key(|s| (s.start_ms, s.end_ms));
     if intervals
         .windows(2)
@@ -250,7 +251,6 @@ pub fn resolve(
     {
         return Err(Error::OverlappingSegments);
     }
-    intervals.retain(|s| s.start_ms != s.end_ms);
     Ok(Resolution {
         version: 0,
         episode_key: episode_key.into(),
