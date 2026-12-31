@@ -85,6 +85,8 @@ def milliseconds(value):
 
 
 def main():
+    if not __debug__:
+        raise SystemExit("Run without -O or PYTHONOPTIMIZE to enable benchmark assertions.")
     print(run("ffmpeg", "-version").decode().splitlines()[0])
     with tempfile.TemporaryDirectory(prefix="soundskip-mp3-") as directory:
         root = Path(directory)
