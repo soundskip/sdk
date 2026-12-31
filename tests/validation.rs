@@ -62,6 +62,31 @@ fn requires_every_field_and_rejects_unknown_fields() {
 }
 
 #[test]
+fn rejects_positional_manifest_arrays() {
+    let valid: Value = serde_json::from_str(JSON).unwrap();
+    for segments in [valid["segments"].clone(), json!([])] {
+        let positional_manifest = json!([0, "demo", segments]);
+        assert!(Manifest::from_json(&positional_manifest.to_string()).is_err());
+    }
+}
+
+#[test]
+fn rejects_positional_segment_arrays() {
+    let valid: Value = serde_json::from_str(JSON).unwrap();
+    let segment = &valid["segments"][0];
+    let mut positional_segment = valid.clone();
+    positional_segment["segments"][0] = json!([
+        segment["category"],
+        segment["startMs"],
+        segment["endMs"],
+        segment["algorithm"],
+        segment["before"],
+        segment["after"],
+    ]);
+    assert!(Manifest::from_json(&positional_segment.to_string()).is_err());
+}
+
+#[test]
 fn rejects_duplicate_keys_at_both_object_levels() {
     let valid: Value = serde_json::from_str(JSON).unwrap();
     let object = JSON.trim().strip_suffix('}').unwrap();

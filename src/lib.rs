@@ -56,6 +56,16 @@ pub struct Segment {
 impl Manifest {
     /// Rejects unknown/duplicate fields, non-integer numbers, and invalid v0 values.
     pub fn from_json(json: &str) -> Result<Self, Error> {
+        let shape: serde_json::Value = serde_json::from_str(json)?;
+        if !shape.is_object() {
+            return Err(invalid("manifest must be an object"));
+        }
+        if let Some(segments) = shape.get("segments").and_then(serde_json::Value::as_array)
+            && segments.iter().any(|segment| !segment.is_object())
+        {
+            return Err(invalid("segments must contain objects"));
+        }
+        // Deserialize the original JSON, not the Value, to preserve duplicate-key rejection.
         let manifest: Self = serde_json::from_str(json)?;
         manifest.validate()?;
         Ok(manifest)
