@@ -1,10 +1,11 @@
 # Soundskip
 
-Rust library and `soundskip` CLI for locating sponsor intervals in unchanged PCM audio.
+Rust library and `soundskip` CLI for locating sponsor intervals using exact local audio anchors.
 
-This is the first end-to-end experiment, not a stable v1 or a production skip
-policy. It accepts only signed 16-bit mono 8 kHz PCM WAV files. It does not
-resample, transcode, play audio, or use audio/network services.
+Experimental v0 supports signed 16-bit mono 8 kHz PCM WAV; experimental v1 adds
+native raw MP3 frame matching and public-identifier-derived episode keys.
+Neither version is a production skip policy. The SDK does not resample,
+transcode, play audio, or use audio/network services.
 
 ## Quick start
 
@@ -33,6 +34,17 @@ prints:
 does not implement an HTTP client or server. Errors go to stderr with a nonzero
 exit status and no result on stdout.
 
+## MP3 and identity
+
+[Native MP3 usage and limits](docs/native-mp3.md) covers v1 identity, exact
+frame-index marking, encoded-frame-clock times, offline ffmpeg checks, and
+fail-closed behavior. Existing v0 commands below remain compatible.
+
+```sh
+cargo run --offline --locked -- identity --kind guid \
+  --podcast 550e8400-e29b-41d4-a716-446655440000 --guid ep-1
+```
+
 ## Matching and validation
 
 The [Soundskip v0 specification](https://github.com/soundskip/protocol/blob/main/SPEC.md)
@@ -51,8 +63,9 @@ Both files must preserve the exact anchor PCM. Re-encoding, gain changes,
 resampling, edits within an anchor, or shifts off the 10 ms grid can prevent a
 match. Repeated content can make anchors ambiguous. Successful matching proves
 only that the anchor windows match; it does not classify the intervening audio.
-All audio is loaded into memory, and every candidate window is SHA-256 hashed;
-large files have not been benchmarked.
+PCM audio is loaded into memory, and every candidate window is SHA-256 hashed;
+large PCM files have not been benchmarked. Annotation input is limited to 1 MiB
+and 1024 segments.
 
 ```sh
 cargo fmt --check
@@ -81,8 +94,7 @@ the matching cases using temporary synthetic WAVs and loopback HTTP. Normal
 ## Offline experiments
 
 [MP3 packet identity](experiments/mp3-packets.md) tests frame-preserving edits
-against independent encodes using local synthetic noise. It is separate from
-the WAV-only SDK and does not change the v0 protocol.
+against independent encodes using local synthetic noise. It remains a standalone experiment and does not change the v0 protocol.
 
 ## License
 

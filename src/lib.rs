@@ -1,4 +1,7 @@
-//! Exact PCM anchor matching for the Soundskip v0 experiment.
+//! Local exact-anchor matching for experimental Soundskip v0 and v1.
+
+pub mod identity;
+pub mod mp3;
 
 use std::{collections::HashMap, path::Path};
 
@@ -7,6 +10,9 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 pub const ALGORITHM: &str = "pcm8k-sha256-v0";
+pub const MP3_ALGORITHM: &str = "mp3-frames-sha256-v1";
+pub const MAX_MANIFEST_BYTES: usize = 1_048_576;
+pub const MAX_SEGMENTS: usize = 1024;
 pub const MAX_TIME_MS: u32 = 86_400_000;
 const BYTES_PER_MS: usize = 16;
 const ANCHOR_BYTES: usize = 16_000;
@@ -54,8 +60,11 @@ pub struct Segment {
 }
 
 impl Manifest {
-    /// Rejects unknown/duplicate fields, non-integer numbers, and invalid v0 values.
+    /// Rejects unknown/duplicate fields, non-integer numbers, and invalid wire values.
     pub fn from_json(json: &str) -> Result<Self, Error> {
+        if json.len() > MAX_MANIFEST_BYTES {
+            return Err(invalid("manifest exceeds 1 MiB"));
+        }
         let shape: serde_json::Value = serde_json::from_str(json)?;
         if !shape.is_object() {
             return Err(invalid("manifest must be an object"));
@@ -73,18 +82,32 @@ impl Manifest {
 
     /// Also required after constructing or changing the public fields directly.
     pub fn validate(&self) -> Result<(), Error> {
-        if self.version != 0 {
-            return Err(invalid("version must be 0"));
+        validate_versioned_key(self.version, &self.episode_key)?;
+        if self.segments.len() > MAX_SEGMENTS {
+            return Err(invalid("too many segments (maximum 1024)"));
         }
-        validate_episode_key(&self.episode_key)?;
+        let algorithm = self.segments.first().map(|s| s.algorithm.as_str());
         for segment in &self.segments {
             if segment.category != "sponsor" {
                 return Err(invalid("category must be sponsor"));
             }
-            if segment.algorithm != ALGORITHM {
-                return Err(invalid("unsupported algorithm"));
+            if Some(segment.algorithm.as_str()) != algorithm {
+                return Err(invalid("all segments must use the same algorithm"));
             }
-            validate_times(segment.start_ms, segment.end_ms)?;
+            match segment.algorithm.as_str() {
+                ALGORITHM => validate_times(segment.start_ms, segment.end_ms)?,
+                MP3_ALGORITHM if self.version == 1 => {
+                    if segment.start_ms < 1
+                        || segment.end_ms <= segment.start_ms
+                        || segment.end_ms > MAX_TIME_MS
+                    {
+                        return Err(invalid(
+                            "times must satisfy 1 <= startMs < endMs <= 86400000",
+                        ));
+                    }
+                }
+                _ => return Err(invalid("unsupported algorithm")),
+            }
             decode_digest(&segment.before)?;
             decode_digest(&segment.after)?;
         }
@@ -160,6 +183,14 @@ pub fn validate_episode_key(key: &str) -> Result<(), Error> {
     Ok(())
 }
 
+fn validate_versioned_key(version: u32, key: &str) -> Result<(), Error> {
+    match version {
+        0 => validate_episode_key(key),
+        1 => decode_digest(key).map(|_| ()),
+        _ => Err(invalid("version must be 0 or 1")),
+    }
+}
+
 /// Marks one sponsor interval using the adjacent one-second PCM windows.
 pub fn mark(
     audio: &PcmAudio,
@@ -190,6 +221,20 @@ pub fn mark(
     })
 }
 
+/// Marks PCM with v0 anchors and the strict v1 episode identity.
+pub fn mark_pcm_v1(
+    audio: &PcmAudio,
+    episode_key: &str,
+    start_ms: u32,
+    end_ms: u32,
+) -> Result<Manifest, Error> {
+    validate_versioned_key(1, episode_key)?;
+    let mut manifest = mark(audio, episode_key, start_ms, end_ms)?;
+    manifest.version = 1;
+    manifest.validate()?;
+    Ok(manifest)
+}
+
 #[derive(Debug, Default, Clone, Copy)]
 enum Match {
     #[default]
@@ -205,8 +250,11 @@ pub fn resolve(
     episode_key: &str,
     manifest: &Manifest,
 ) -> Result<Resolution, Error> {
-    validate_episode_key(episode_key)?;
     manifest.validate()?;
+    validate_versioned_key(manifest.version, episode_key)?;
+    if manifest.segments.iter().any(|s| s.algorithm != ALGORITHM) {
+        return Err(invalid("PCM resolver requires PCM anchors"));
+    }
     if episode_key != manifest.episode_key {
         return Err(Error::EpisodeMismatch);
     }
@@ -262,7 +310,7 @@ pub fn resolve(
         return Err(Error::OverlappingSegments);
     }
     Ok(Resolution {
-        version: 0,
+        version: manifest.version,
         episode_key: episode_key.into(),
         segments: intervals,
     })
