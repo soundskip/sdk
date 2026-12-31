@@ -75,3 +75,9 @@ cargo clippy --locked --all-targets -- -D warnings
 Tests cover the shared digests, earlier/later shifts, variable/empty gaps,
 repeated/missing/off-grid anchors, overlaps, strict JSON, WAV validation, and CLI
 success/error output using deterministic synthetic audio.
+
+## Offline experiments
+
+[MP3 packet identity](experiments/mp3-packets.md) tests frame-preserving edits
+against independent encodes using local synthetic noise. It is separate from
+the WAV-only SDK and does not change the v0 protocol.
