@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "provenance": {"kind": "synthetic-design", "labeler": "benchmark author", "method": "Hand-specified intervals from the deterministic nonmusic noise edit recipe; not human listening labels or real podcast evidence."},
+  "cases": [
+    {"id": "identical", "recipe": "identical", "durationMs": 15000, "sponsor": [[6000, 9000]], "editorial": [[0, 6000], [9000, 15000]], "emptyBreaks": []},
+    {"id": "prefix-shift", "recipe": "prefix-shift", "durationMs": 15600, "sponsor": [[6600, 9600]], "editorial": [[0, 6600], [9600, 15600]], "emptyBreaks": []},
+    {"id": "short-ad", "recipe": "short-ad", "durationMs": 13800, "sponsor": [[6000, 7800]], "editorial": [[0, 6000], [7800, 13800]], "emptyBreaks": []},
+    {"id": "empty-break", "recipe": "empty-break", "durationMs": 12000, "sponsor": [], "editorial": [[0, 12000]], "emptyBreaks": [6000]},
+    {"id": "editorial-in-gap", "recipe": "editorial-in-gap", "durationMs": 15000, "sponsor": [[6000, 7000], [8000, 9000]], "editorial": [[0, 6000], [7000, 8000], [9000, 15000]], "emptyBreaks": []},
+    {"id": "anchor-edit", "recipe": "anchor-edit", "durationMs": 15000, "sponsor": [[6000, 9000]], "editorial": [[0, 6000], [9000, 15000]], "emptyBreaks": []},
+    {"id": "duplicate", "recipe": "duplicate", "durationMs": 30000, "sponsor": [[6000, 9000], [21000, 24000]], "editorial": [[0, 6000], [9000, 21000], [24000, 30000]], "emptyBreaks": []},
+    {"id": "reversed", "recipe": "reversed", "durationMs": 15000, "sponsor": [], "editorial": [[0, 15000]], "emptyBreaks": []},
+    {"id": "unrelated", "recipe": "unrelated", "durationMs": 15000, "sponsor": [], "editorial": [[0, 15000]], "emptyBreaks": []},
+    {"id": "silence", "recipe": "silence", "durationMs": 15000, "sponsor": [], "editorial": [[0, 15000]], "emptyBreaks": []},
+    {"id": "reencoded", "recipe": "reencoded", "durationMs": 15000, "sponsor": [[6000, 9000]], "editorial": [[0, 6000], [9000, 15000]], "emptyBreaks": []},
+    {"id": "reencoded-shift", "recipe": "reencoded-shift", "durationMs": 15600, "sponsor": [[6600, 9600]], "editorial": [[0, 6600], [9600, 15600]], "emptyBreaks": []},
+    {"id": "reencoded-duplicate", "recipe": "reencoded-duplicate", "durationMs": 30000, "sponsor": [[6000, 9000], [21000, 24000]], "editorial": [[0, 6000], [9000, 21000], [24000, 30000]], "emptyBreaks": []},
+    {"id": "reencoded-unrelated", "recipe": "reencoded-unrelated", "durationMs": 15000, "sponsor": [], "editorial": [[0, 15000]], "emptyBreaks": []}
+  ]
+}
