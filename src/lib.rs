@@ -1,5 +1,7 @@
 //! Local exact-anchor matching for experimental Soundskip v0 and v1.
 
+#[cfg(feature = "client")]
+pub mod client;
 pub mod identity;
 pub mod mp3;
 
