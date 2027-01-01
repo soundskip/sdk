@@ -15,6 +15,7 @@ pub mod mp3;
 #[cfg(feature = "player")]
 pub mod player;
 pub mod stream;
+pub mod variants;
 
 use std::{collections::HashMap, path::Path};
 
