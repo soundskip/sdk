@@ -66,10 +66,8 @@ hand-specified WAV intervals; MP3 truth uses the explicit frame edit recipe in
 [fixtures.py](fixtures.py). These are construction labels, not listening labels.
 The noise generator makes amplitude-modulated random noise, raw-frame splices,
 and local MP3 encode/decode transformations. It never generates speech or music.
-A separate authorized speech extension uses authorization
-`authorized-derived-speech` and provenance `controlled-splice`, keeping its
-constructed labels distinct from both noise fixtures and future human-manual
-real paired-rendition truth. See [controlled speech results](results-speech.md).
+The [historical speech snapshot](results-speech.md) records an earlier controlled
+splice evaluation; its inputs and generator are not part of the active suite.
 
 ## Measurements
 
@@ -133,15 +131,13 @@ native rejection. It accepts normalized WAV only and emits local diagnostics,
 not public-wire fingerprints or playback instructions. The codec tests really
 encode generated nonmusic noise with MP3 and decode it before searching. Strong
 random amplitude variation makes this fixture easier than conversational speech.
-[The controlled speech extension](results-speech.md) provides a separate tiny
-natural-speech test. Neither experiment establishes behavior under loudness
-compression, resampling drift, background sound, time stretching, real podcasts,
-or other encoders/bitrates.
+This experiment does not establish behavior under loudness compression,
+resampling drift, background sound, time stretching, real podcasts, or other
+encoders/bitrates.
 
 Both exact and acoustic anchors can match around an editorial insertion inside
 the proposed skip. The fixture deliberately records this failure: unchanged
 boundaries do not establish that the whole gap is advertising. The prototype
-must not be promoted to automatic playback skipping without authorized paired
-recordings, independent manual truth, adversarial negative cases, and a reviewed
-editorial-loss budget. Provider assertions from [providers.py](providers.py)
-cannot replace that truth.
+does not authorize automatic playback skipping. The seeded simulations retain
+adversarial negatives and explicit editorial-loss gates without requiring any
+external recordings; construction truth is independent of matcher output.

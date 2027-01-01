@@ -71,7 +71,7 @@ class SuiteTests(unittest.TestCase):
 
     def test_truth_authentication_and_partition(self):
         self.invalid_suite(lambda s: s["authorization"].update(attested=False))
-        self.invalid_suite(lambda s: s["cases"][0]["provenance"].update(kind="provider"))
+        self.invalid_suite(lambda s: s["cases"][0]["provenance"].update(kind="unverified"))
         self.invalid_suite(lambda s: s["cases"][0]["truth"].update(editorial=[[0, 5999], [9000, 15000]]))
         self.invalid_suite(lambda s: s["cases"][0]["truth"].update(sponsor=[[True, 9000]]))
         self.invalid_suite(lambda s: s["cases"][0]["local"].update(path="https://example.invalid/media.wav"))

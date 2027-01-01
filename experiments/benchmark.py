@@ -89,7 +89,7 @@ def load_suite(path):
         provenance = case["provenance"]
         allowed = provenance_kinds[auth["kind"]]
         if provenance.get("kind") != allowed or not provenance.get("labeler") or not provenance.get("method"):
-            raise ValueError("human-manual labels required for authorized local recordings; provider assertions are not truth")
+            raise ValueError("provenance must match the attested label method")
         if (case["format"], case["clock"]) not in (("wav", "decoded-pcm-ms"), ("mp3", "mp3-encoded-frame-ms")):
             raise ValueError("unsupported format or time clock")
         truth = case["truth"]

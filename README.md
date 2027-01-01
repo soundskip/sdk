@@ -7,11 +7,11 @@ native raw MP3 frame matching and public-identifier-derived episode keys.
 The SDK does not resample, transcode, play audio, or use audio/network services.
 
 **Resolved intervals are candidates, NOT an automatic skip command.** Unchanged
-anchors can enclose editorial material. In controlled speech tests, native exact
-matching returned two wrong-skip candidates covering 2045 ms of editorial audio;
-the acoustic prototype returned one covering 1000 ms. These small constructed
-tests do not estimate podcast accuracy. See [speech results](experiments/results-speech.md)
-and [synthetic results](experiments/results-synthetic.md) before using a result.
+anchors can enclose editorial material. In synthetic tests, native exact matching
+returned two wrong-skip candidates covering 2045 ms of editorial audio; the
+acoustic prototype returned one covering 1000 ms. These small constructed tests
+do not estimate podcast accuracy. See [synthetic results](experiments/results-synthetic.md)
+and the [historical speech snapshot](experiments/results-speech.md) before using a result.
 
 ## Quick start
 
@@ -100,10 +100,9 @@ the matching cases using temporary synthetic WAVs and loopback HTTP. Normal
 ## Offline benchmarks
 
 [Run the local matching benchmark](experiments/README.md) against deterministic
-synthetic fixtures or your existing authorized LibriSpeech test-clean files.
-It measures abstentions, boundary errors and editorial loss, with no media
-downloads. The required CI `check` also runs representative FFmpeg MP3 tests and
-synthetic experiment tests. Speech tests are optional and require local files.
+synthetic fixtures. It measures abstentions, boundary errors and editorial loss,
+without a speech dataset or media downloads. The required CI `check` also runs
+representative FFmpeg MP3 tests and synthetic experiment tests.
 
 [MP3 packet identity](experiments/mp3-packets.md) records the earlier
 frame-preservation experiment; neither benchmark changes the v0 protocol.
