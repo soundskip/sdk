@@ -55,9 +55,33 @@ jobs:
           SOUNDSKIP_BENCH_FFMPEG: '1'
         run: python3 -m unittest discover -s experiments -p 'test_*.py' -v
 
+  simulations:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y ffmpeg python3
+      - run: cargo +stable build --locked --release --example simulation_worker
+      - name: Check known audio and report replacement recall
+        run: |
+          python3 experiments/simulation.py --profile smoke --ffmpeg --check-known-inside \
+            --worker './target/release/examples/simulation_worker --engine acoustic' \
+            --output target/simulation.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && hashFiles('target/simulation.json') != ''
+        with:
+          name: acoustic-smoke
+          path: target/simulation.json
+          retention-days: 14
+
   check:
     if: always()
-    needs: [rust, cache-windows]
+    needs: [rust, cache-windows, simulations]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:

@@ -163,6 +163,12 @@ Peak aggregate RSS was 511803392 bytes (488.09 MiB), below the 512 MiB gate but
 close enough to require continued monitoring. Neither timing nor RSS isolates
 the matching engine from the harness.
 
+A second complete run with the same seed during concurrent builds reproduced
+the coverage and error counts, including 700/700 known-inside positives.
+Its one-hour case took **79.201 seconds**, failing the 30-second target.
+Median and p95 resolution times were 69 and 367 ms. The latency target
+has not been met consistently.
+
 All 700 matched interval pairs had zero start/end error. There were 1499
 unmatched truth intervals and zero unmatched predicted intervals. Sponsor hit
 was 716640 ms; sponsor miss was 1408164 ms. Abstentions therefore carry a large
