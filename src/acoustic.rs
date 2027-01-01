@@ -59,13 +59,40 @@ impl Feature {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "ChunkData")]
 pub struct FingerprintChunk {
     algorithm: String,
+    clock: Clock,
     first_frame: u64,
     features: Vec<Feature>,
     /// Present only on the terminal chunk; includes the unanalysed tail.
     total_samples: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChunkData {
+    algorithm: String,
+    clock: Clock,
+    first_frame: u64,
+    features: Vec<Feature>,
+    total_samples: Option<u64>,
+}
+
+impl TryFrom<ChunkData> for FingerprintChunk {
+    type Error = Error;
+
+    fn try_from(data: ChunkData) -> Result<Self, Error> {
+        let chunk = Self {
+            algorithm: data.algorithm,
+            clock: data.clock,
+            first_frame: data.first_frame,
+            features: data.features,
+            total_samples: data.total_samples,
+        };
+        chunk.validate()?;
+        Ok(chunk)
+    }
 }
 
 impl FingerprintChunk {
@@ -87,8 +114,22 @@ impl FingerprintChunk {
         self.features.len()
     }
 
+    pub fn first_frame(&self) -> u64 {
+        self.first_frame
+    }
+
+    pub fn clock(&self) -> Clock {
+        self.clock
+    }
+
+    /// None denotes an intermediate chunk; Some includes the complete decoded sample count.
+    pub fn total_samples(&self) -> Option<u64> {
+        self.total_samples
+    }
+
     fn validate(&self) -> Result<(), Error> {
         if self.algorithm != ALGORITHM
+            || self.clock != Clock::DecodedMonoPcm8000Hz
             || self.features.len() > MAX_FRAMES
             || self.features.iter().any(|f| !f.valid())
         {
@@ -161,6 +202,7 @@ impl Fingerprinter {
         self.samples = total;
         Ok(FingerprintChunk {
             algorithm: ALGORITHM.into(),
+            clock: Clock::DecodedMonoPcm8000Hz,
             first_frame,
             features,
             total_samples: None,
@@ -170,6 +212,7 @@ impl Fingerprinter {
     pub fn finish(self) -> FingerprintChunk {
         FingerprintChunk {
             algorithm: ALGORITHM.into(),
+            clock: Clock::DecodedMonoPcm8000Hz,
             first_frame: self.frames,
             features: Vec::new(),
             total_samples: Some(self.samples),
@@ -610,8 +653,9 @@ pub struct Interval {
     /// Nominal grid quantization, not a guaranteed bound on acoustic alignment error.
     pub uncertainty_samples: u64,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Clock {
+    #[serde(rename = "decoded-mono-pcm-8000hz")]
     DecodedMonoPcm8000Hz,
 }
 #[derive(Clone, Debug)]
@@ -892,6 +936,7 @@ mod tests {
             let count = (total_frames - next).min(4096) as usize;
             let chunk = FingerprintChunk {
                 algorithm: ALGORITHM.into(),
+                clock: Clock::DecodedMonoPcm8000Hz,
                 first_frame: next,
                 features: vec![Feature { bands: [0; BANDS] }; count],
                 total_samples: None,
@@ -909,6 +954,7 @@ mod tests {
         }
         let terminal = FingerprintChunk {
             algorithm: ALGORITHM.into(),
+            clock: Clock::DecodedMonoPcm8000Hz,
             first_frame: next,
             features: Vec::new(),
             total_samples: Some(total_samples),

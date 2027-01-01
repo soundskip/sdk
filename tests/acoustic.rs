@@ -174,6 +174,58 @@ fn serialized_data_is_strictly_validated() {
 }
 
 #[test]
+fn direct_serde_validates_cache_chunks_and_terminal_clock_count() {
+    let source = noise(123, 9001);
+    let mut fp = Fingerprinter::new();
+    let chunk = fp.push(&source).unwrap();
+    assert_eq!(chunk.first_frame(), 0);
+    assert_eq!(chunk.clock(), acoustic::Clock::DecodedMonoPcm8000Hz);
+    assert_eq!(chunk.total_samples(), None);
+    let json = serde_json::to_string(&chunk).unwrap();
+    let restored: FingerprintChunk = serde_json::from_str(&json).unwrap();
+    assert_eq!(restored.frame_count(), chunk.frame_count());
+    let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    for (field, invalid) in [
+        ("algorithm", serde_json::json!("unverified")),
+        ("clock", serde_json::json!("mp3-frames")),
+        ("first_frame", serde_json::json!(u64::MAX)),
+        ("total_samples", serde_json::json!(1)),
+        ("features", serde_json::json!([{"bands": vec![1; 16]}])),
+    ] {
+        let mut invalid_value = value.clone();
+        invalid_value[field] = invalid;
+        assert!(
+            serde_json::from_value::<FingerprintChunk>(invalid_value).is_err(),
+            "{field}"
+        );
+    }
+    assert!(
+        serde_json::from_str::<FingerprintChunk>(&json.replacen(
+            '{',
+            "{\"clock\":\"decoded-mono-pcm-8000hz\",",
+            1
+        ))
+        .is_err()
+    );
+    assert!(
+        serde_json::from_str::<FingerprintChunk>(&json.replacen('{', "{\"unknown\":0,", 1))
+            .is_err()
+    );
+    let mut missing_clock = value;
+    missing_clock.as_object_mut().unwrap().remove("clock");
+    assert!(serde_json::from_value::<FingerprintChunk>(missing_clock).is_err());
+    let terminal = fp.finish();
+    assert_eq!(terminal.first_frame(), chunk.frame_count() as u64);
+    assert_eq!(terminal.total_samples(), Some(9001));
+    assert_eq!(terminal.frame_count(), 0);
+    assert_eq!(terminal.clock(), acoustic::Clock::DecodedMonoPcm8000Hz);
+    let restored: FingerprintChunk =
+        serde_json::from_str(&serde_json::to_string(&terminal).unwrap()).unwrap();
+    assert_eq!(restored.total_samples(), Some(9001));
+    assert_eq!(restored.first_frame(), terminal.first_frame());
+}
+
+#[test]
 fn incomplete_noncontiguous_and_failed_scans_never_resolve() {
     let source = noise(123, 12 * 8000);
     let doc = document(&source, true);
