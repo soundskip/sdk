@@ -7,11 +7,11 @@ GEN="$ROOT/build/generated/swift"
 OUT="$ROOT/build/swift"
 mkdir -p "$OUT"
 case "$(uname -s)" in Darwin) EXT=dylib ;; Linux) EXT=so ;; esac
-swiftc -emit-library -emit-module -module-name SoundskipMobile \
+swiftc -swift-version 6 -warnings-as-errors -emit-library -emit-module -module-name SoundskipMobile \
   -I "$GEN" -Xcc "-fmodule-map-file=$GEN/SoundskipMobileFFI.modulemap" \
   "$GEN/SoundskipMobile.swift" -L "$ROOT/target/release" -lsoundskip_mobile \
   -emit-module-path "$OUT/SoundskipMobile.swiftmodule" -o "$OUT/libSoundskipMobile.$EXT"
-swiftc -parse-as-library "$ROOT/examples/swift/Smoke.swift" -I "$OUT" -I "$GEN" \
+swiftc -swift-version 6 -warnings-as-errors -parse-as-library "$ROOT/examples/swift/Smoke.swift" -I "$OUT" -I "$GEN" \
   -Xcc "-fmodule-map-file=$GEN/SoundskipMobileFFI.modulemap" \
   -L "$OUT" -lSoundskipMobile -L "$ROOT/target/release" -lsoundskip_mobile \
   -Xlinker -rpath -Xlinker "$OUT" -Xlinker -rpath -Xlinker "$ROOT/target/release" \

@@ -1,4 +1,7 @@
-//! Local v1 exact matching. Results describe candidate gaps, never playback actions.
+//! Local matching. Results describe candidate gaps, never playback actions.
+
+mod playback;
+pub use playback::*;
 
 use std::sync::Arc;
 
@@ -36,6 +39,12 @@ pub enum MobileError {
     AnchorOrder { segment: u32 },
     #[error("resolved intervals overlap")]
     OverlappingSegments,
+    #[error("playback cancelled")]
+    Cancelled,
+    #[error("input completeness is unverified")]
+    UnverifiedCompletion,
+    #[error("invalid local acoustic data: {detail}")]
+    InvalidAcoustic { detail: String },
 }
 
 impl From<soundskip::Error> for MobileError {
@@ -117,6 +126,7 @@ pub struct MarkRequest {
 pub enum Clock {
     Pcm8Khz,
     EncodedMp3Frames,
+    DecodedPcm8Khz,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]

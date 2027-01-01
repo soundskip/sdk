@@ -9,11 +9,11 @@ bindings/mobile/scripts/generate.sh       # both languages
 bindings/mobile/scripts/generate.sh swift # or kotlin
 ```
 
-The script builds a host release library, then uses the same pinned UniFFI version to extract metadata and generate sources. It writes only `bindings/mobile/{target,build}`. The generator's `bindgen` feature is host tooling; mobile builds use default features and do not compile the generator. Do not pass `--all-features` to mobile target builds. `Cargo.lock` belongs to this crate; no parent workspace or root dependency edits are needed.
+The script builds a host release library, then uses the same pinned UniFFI version to extract metadata and generate sources. It writes only `bindings/mobile/{target,build}`. The generator's `bindgen` feature enables UniFFI CLI and Cargo metadata only for host tooling; mobile builds use default features and do not compile the generator. Runtime UniFFI defaults are disabled, retaining macro scaffolding only. Do not pass `--all-features` to mobile target builds. `Cargo.lock` belongs to this crate; no parent workspace or root dependency edits are needed.
 
 Outputs are `build/generated/swift/{SoundskipMobile.swift,SoundskipMobileFFI.h,SoundskipMobileFFI.modulemap}` and `build/generated/kotlin/org/soundskip/mobile/soundskip_mobile.kt`. Regenerate after every API change and distribute each generated binding with its matching native binary. Generated startup checks reject incompatible UniFFI contracts. Never hand-edit or commit these outputs.
 
-`scripts/smoke-swift.sh` compiles the generated Swift module, links the Rust shared library, compiles a separate consumer and runs it. It supports macOS and Linux hosts with Swift installed. `scripts/smoke-kotlin.sh` compiles a separate JVM consumer against the generated Kotlin source and runs it through JNA. Both validate identity vectors, typed failures, PCM marking/resolution, serialized annotations, MP3 path/bytes constructors, shifted boundaries and repeated-anchor rejection.
+`scripts/smoke-swift.sh` compiles the generated Swift module, links the Rust shared library, compiles a separate consumer and runs it. It supports macOS and Linux hosts with Swift installed. `scripts/smoke-kotlin.sh` compiles a separate JVM consumer against the generated Kotlin source and runs it through JNA. Both validate identity vectors, typed failures, PCM marking/resolution, serialized annotations, MP3 path/bytes constructors, shifted boundaries and repeated-anchor rejection. They also exercise [file playback](playback.md), WAV/MP3/AAC/M4A normalization, completeness, callback and token cancellation, and conservative acoustic evidence. Tests require FFmpeg with AAC and libmp3lame; the runtime library does not.
 
 ## Data and errors
 
@@ -44,11 +44,25 @@ try {
 }
 ```
 
-Kotlin should close native objects with `use`; explicitly import `org.soundskip.mobile.Annotation` to avoid Kotlin's built-in `Annotation`. Swift releases handles through ARC. Objects are immutable and may be reused; operations are synchronous, allocate, and cannot be cancelled. These APIs open ordinary filesystem paths, not Android `content://` URIs or iOS security-scoped URLs. Obtain access in app code, then use a readable local path or samples/bytes. Inputs must remain stable while Rust reads them. No calls perform networking, collect history or publish contributions.
+Kotlin should close native objects with `use`; explicitly import `org.soundskip.mobile.Annotation` to avoid Kotlin's built-in `Annotation`. Swift releases handles through ARC. The low-level `Annotation`, `PcmAudio` and `Mp3Audio` objects are immutable and may be reused; their operations are synchronous, allocate, and cannot be cancelled. Use `LocalPlayback` for cancellable, bounded file-based operations. These APIs open ordinary filesystem paths, not Android `content://` URIs or iOS security-scoped URLs. Obtain access in app code, then use a readable local path or samples/bytes. Inputs must remain stable while Rust reads them. No calls perform networking, collect history or publish contributions.
+
+## Kotlin string preflight
+
+Validate every caller-supplied Kotlin string before entering generated bindings, including strings nested in `MarkRequest`. UniFFI 0.33.0 rejects unpaired UTF-16 surrogates during argument lowering. Object methods clone the receiver handle before lowering strings; if lowering throws, that clone and previously lowered argument buffers can leak even inside `use`. Rust cannot intercept this failure. The generated bindings remain unmodified.
+
+Copy the allocation-free [`checkedUtf16` helper](../examples/kotlin/Utf16.kt) into app code and validate all string arguments before the call:
+
+```kotlin
+val result = playback.resolveFile(
+    checkedUtf16(localPath), checkedUtf16(episode), checkedUtf16(publicV1Json), null)
+val request = MarkRequest(checkedUtf16(episode), 4000u, 8000u)
+```
+
+The helper throws `IllegalArgumentException` without entering native code and returns valid strings unchanged, including surrogate pairs and non-normalized identifiers. It does not enforce JSON or identity validity; those checks still belong to Rust. The Kotlin smoke compiles the helper and tests valid pairs and malformed surrogates. Preflight addresses malformed UTF-16 only; generated lowering can still fail on allocation errors.
 
 ## iOS
 
-Requires macOS, Xcode and its iOS SDKs, stable Rust with these targets, and Python 3:
+Requires macOS, Xcode and its iOS SDKs, Swift 6, stable Rust with these targets, Python 3 and FFmpeg for the smoke test:
 
 ```sh
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
@@ -90,6 +104,8 @@ The AAR supplies JNA's `libjnidispatch.so`; the Rust library is a separate artif
 
 Package a debug APK/AAR and exercise a device/emulator consumer before distribution. The JVM smoke validates JNA calls on Linux but cannot validate Android packaging, ABI selection or shrinking. iOS and Android cross-build scripts are provided but have not run in the local Linux environment.
 
-## Extension
+## Dependencies
 
-Keep exact v1 `Annotation` JSON and `ExactResolution` semantics unchanged when adding player features. Decoder output should enter through normalized PCM with its explicit playback mapping. Acoustic documents need separate opt-in types and evidence, with threshold scores distinguished from probabilities. Future client transport should be caller-owned, with explicit contribution initiation. Add new objects for those APIs after core integration; this crate makes no references to unavailable decoder, acoustic, client or player modules.
+The crate enables only the root SDK's `player` feature, with root defaults disabled. Its media dependency enables Symphonia AAC, ISO MP4, MP3, PCM and WAV support without default codec bundles. `player` also brings the SDK metadata client's URL/IDNA validation dependencies, but mobile exposes no transport. No HTTP/TLS backend, platform media framework or external decoder process is linked. Root CLI dependencies remain part of the SDK dependency graph.
+
+Release builds use size optimization, thin LTO, one codegen unit and stripped debug information. Static archives include Rust runtime members and are not final application sizes; use the platform linker's dead-code stripping when linking the iOS app. Measure each Android ABI's resulting shared library and each final iOS app slice. Host library sizes cannot establish a mobile footprint budget. The packaging scripts retain the standalone static iOS and JNA Android layouts; no vendored frameworks or generated audio are checked in.

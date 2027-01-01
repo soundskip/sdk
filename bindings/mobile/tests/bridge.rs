@@ -152,6 +152,22 @@ fn mp3_bytes_file_boundary_and_repeated_anchor() {
         .resolve(key(), annotation.clone())
         .unwrap();
     assert_eq!(result.clock, Clock::EncodedMp3Frames);
+    let session = LocalPlayback::new(default_playback_options()).unwrap();
+    let file_path = file.path().to_str().unwrap().to_string();
+    let json = annotation.to_json().unwrap();
+    assert!(matches!(
+        session.resolve_file(file_path.clone(), key(), json.clone(), None),
+        Err(MobileError::UnverifiedCompletion)
+    ));
+    let mut options = default_playback_options();
+    options.completeness = InputCompleteness::CallerVerifiedComplete;
+    let progressive = LocalPlayback::new(options)
+        .unwrap()
+        .resolve_file(file_path, key(), json, None)
+        .unwrap();
+    assert_eq!(progressive.exact.clock, Clock::EncodedMp3Frames);
+    assert!(progressive.decode.is_none());
+    assert_eq!(progressive.exact.intervals, result.intervals);
     assert_eq!(
         (result.intervals[0].start_ms, result.intervals[0].end_ms),
         (208, 522)
