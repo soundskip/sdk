@@ -82,6 +82,11 @@ jobs:
           mkdir -p target/p45-scratch
           python3 experiments/p45_ci.py --worker target/release/examples/p45_worker \
             --scratch target/p45-scratch --output-dir target/p45-ci
+      - name: Reject the retained 10 ms substitution
+        run: |
+          python3 experiments/variant_edge_probe.py \
+            --worker './target/release/examples/p45_worker --engine variants' \
+            --scratch target/p45-scratch --output target/variant-edge-probe.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && hashFiles('target/simulation.json') != ''
         with:
@@ -89,6 +94,7 @@ jobs:
           path: |
             target/simulation.json
             target/p45-ci/*.json
+            target/variant-edge-probe.json
           retention-days: 14
 
   bindings:
