@@ -14,9 +14,10 @@ sh scripts/check.sh
 The checked-in Rust toolchain file selects 1.98.1, rustfmt, clippy, and
 wasm32-unknown-unknown. The check script runs fmt, Wasm-target clippy with warnings
 denied, locked npm installation, locked release Wasm compilation, wasm-bindgen
-web generation, actual Wasm Node tests, TypeScript positive and negative API
-checks, and the Node example. Node 22 or newer also works; development validation
-used Node 24.22.3. No root SDK features or source changes are required.
+web generation, actual Wasm Node tests (`tests/*.mjs`), TypeScript positive and
+negative API checks, and the streaming Node example. Node 22 or newer also works;
+development validation used Node 24.22.3. No root SDK features or source changes
+are required.
 
 The build explicitly selects its local `target/` directory, overriding
 `CARGO_TARGET_DIR` or Cargo configuration to avoid reading stale artifacts.
@@ -43,4 +44,8 @@ rm -rf pkg-first
 Do not commit `pkg/`, `target/`, `node_modules/`, generated audio, or downloaded
 tool binaries. Browser smoke remains a manual static-page check at
 `examples/browser.html`; Node tests exercise the same web-target module with
-synchronous instantiation.
+synchronous instantiation. Automated cases compare streaming and batch PCM/MP3
+results across arbitrary chunk boundaries, validate explicit EOF and byte counts,
+and reject late duplicate anchors. Acoustic tests use generated filtered noise
+with gain and off-grid shifts; unknown, replaced, or repeated content is withheld.
+The checks require no recording corpus, media decoder, or external service.

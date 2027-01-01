@@ -34,6 +34,25 @@ function number(value, name) {
   return value;
 }
 
+function boolean(value, name) {
+  if (typeof value !== "boolean") {
+    throw new SoundskipError("INVALID_ARGUMENT", `${name} must be a boolean`);
+  }
+  return value;
+}
+
+function policyOptions(policy = {}) {
+  if (policy === null || typeof policy !== "object" || Array.isArray(policy) ||
+      Object.keys(policy).some((key) => !["minSimilarity", "minMargin", "requireKnownInside"].includes(key))) {
+    throw new SoundskipError("INVALID_ARGUMENT", "expected acoustic policy options");
+  }
+  return [
+    policy.minSimilarity === undefined ? undefined : number(policy.minSimilarity, "minSimilarity"),
+    policy.minMargin === undefined ? undefined : number(policy.minMargin, "minMargin"),
+    policy.requireKnownInside === undefined ? undefined : boolean(policy.requireKnownInside, "requireKnownInside"),
+  ];
+}
+
 function array(value, type, name) {
   if (!(value instanceof type)) {
     throw new SoundskipError("INVALID_ARGUMENT", `${name} must be a ${type.name}`);
@@ -63,6 +82,43 @@ function resolved(clock, fn, ...args) {
     clock,
     evidence: "exact-boundary-anchors",
   };
+}
+
+function matcher(Native, Type, clock, episodeKey, manifestJson, expectedInputBytes) {
+  let native = call(() => new Native(text(episodeKey, "episodeKey"), text(manifestJson, "manifestJson"),
+    expectedInputBytes === undefined ? undefined : number(expectedInputBytes, "expectedInputBytes")));
+  function open() {
+    if (native === null) throw new SoundskipError("INVALID_STATE", "matcher is closed");
+  }
+  function cancel() {
+    if (native !== null) {
+      native.free();
+      native = null;
+    }
+  }
+  return Object.freeze({
+    push(input) {
+      open();
+      try {
+        return decoded(() => native.push(array(input, Type, "input")));
+      } catch (error) {
+        cancel();
+        throw error;
+      }
+    },
+    finish(end) {
+      open();
+      try {
+        if (end !== "complete" && end !== "incomplete") {
+          throw new SoundskipError("INVALID_ARGUMENT", "expected complete or incomplete");
+        }
+        return resolved(clock, () => native.finish(end));
+      } finally {
+        cancel();
+      }
+    },
+    cancel,
+  });
 }
 
 /** Initialization is synchronous and only accepts already-loaded Wasm code. */
@@ -99,5 +155,16 @@ export function createSoundskip(module) {
     resolveMp3: (bytes, episodeKey, manifestJson) =>
       resolved("mpeg1-layer3-frames", wasm.resolveMp3, array(bytes, Uint8Array, "bytes"),
         text(episodeKey, "episodeKey"), text(manifestJson, "manifestJson")),
+    createPcmMatcher: (episodeKey, manifestJson, expectedInputBytes) =>
+      matcher(wasm.PcmMatcher, Int16Array, "pcm-8000hz", episodeKey, manifestJson, expectedInputBytes),
+    createMp3Matcher: (episodeKey, manifestJson, expectedInputBytes) =>
+      matcher(wasm.Mp3Matcher, Uint8Array, "mpeg1-layer3-frames", episodeKey, manifestJson, expectedInputBytes),
+    markAcousticPcm: (samples, startSample, endSample, includeInside = true) =>
+      decoded(wasm.markAcousticPcm, array(samples, Int16Array, "samples"),
+        number(startSample, "startSample"), number(endSample, "endSample"),
+        boolean(includeInside, "includeInside")),
+    resolveAcousticPcm: (samples, documentJson, policy) =>
+      decoded(wasm.resolveAcousticPcm, array(samples, Int16Array, "samples"),
+        text(documentJson, "documentJson"), ...policyOptions(policy)),
   });
 }

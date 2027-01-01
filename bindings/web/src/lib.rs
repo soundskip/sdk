@@ -1,6 +1,8 @@
 use sha2::{Digest, Sha256};
-use soundskip::{Error, Manifest, PcmAudio, identity, mp3};
+use soundskip::{Error, Manifest, PcmAudio, acoustic, identity, mp3};
 use wasm_bindgen::prelude::*;
+
+mod streaming;
 
 fn failure(code: &str, message: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(
@@ -125,4 +127,100 @@ pub fn resolve_mp3(bytes: &[u8], episode_key: &str, input: &str) -> Result<Strin
     let manifest = manifest(input)?;
     let audio = mp3::Mp3Audio::from_bytes(bytes).map_err(core_error)?;
     json(&mp3::resolve(&audio, episode_key, &manifest).map_err(core_error)?)
+}
+
+fn acoustic_error(error: acoustic::Error) -> JsValue {
+    failure("INVALID_ACOUSTIC_DATA", error)
+}
+
+/// Local document, separate from v1; boundaries use decoded mono 8000 Hz samples.
+#[wasm_bindgen(js_name = markAcousticPcm)]
+pub fn mark_acoustic_pcm(
+    samples: &[i16],
+    start_sample: f64,
+    end_sample: f64,
+    include_inside: bool,
+) -> Result<String, JsValue> {
+    let mut marker = acoustic::Marker::new(
+        u64::from(integer(start_sample, "startSample")?),
+        u64::from(integer(end_sample, "endSample")?),
+        include_inside,
+    )
+    .map_err(acoustic_error)?;
+    let mut fingerprinter = acoustic::Fingerprinter::new();
+    for block in samples.chunks(262_144) {
+        marker
+            .push(&fingerprinter.push(block).map_err(acoustic_error)?)
+            .map_err(acoustic_error)?;
+    }
+    marker
+        .push(&fingerprinter.finish())
+        .map_err(acoustic_error)?;
+    marker
+        .finish()
+        .and_then(|document| document.to_json())
+        .map_err(acoustic_error)
+}
+
+fn match_evidence(evidence: &acoustic::MatchEvidence) -> serde_json::Value {
+    serde_json::json!({
+        "bestSimilarity": evidence.best_similarity,
+        "runnerUpSimilarity": evidence.runner_up_similarity,
+        "unique": evidence.unique,
+        "frame": evidence.frame,
+    })
+}
+
+#[wasm_bindgen(js_name = resolveAcousticPcm)]
+pub fn resolve_acoustic_pcm(
+    samples: &[i16],
+    input: &str,
+    min_similarity: Option<f64>,
+    min_margin: Option<f64>,
+    require_known_inside: Option<bool>,
+) -> Result<String, JsValue> {
+    let defaults = acoustic::Policy::default();
+    let policy = acoustic::Policy {
+        min_similarity: min_similarity.unwrap_or(defaults.min_similarity),
+        min_margin: min_margin.unwrap_or(defaults.min_margin),
+        require_known_inside: require_known_inside.unwrap_or(defaults.require_known_inside),
+    };
+    let document = acoustic::AnchorDocument::from_json(input).map_err(acoustic_error)?;
+    let mut scanner = acoustic::Scanner::new(document, policy).map_err(acoustic_error)?;
+    let mut fingerprinter = acoustic::Fingerprinter::new();
+    for block in samples.chunks(262_144) {
+        scanner
+            .push(&fingerprinter.push(block).map_err(acoustic_error)?)
+            .map_err(acoustic_error)?;
+    }
+    scanner
+        .push(&fingerprinter.finish())
+        .map_err(acoustic_error)?;
+    let result = scanner.finish().map_err(acoustic_error)?;
+    let gap = match result.gap {
+        acoustic::GapEvidence::KnownMarkedAudio => "known-marked-audio",
+        acoustic::GapEvidence::Unknown => "unknown",
+        acoustic::GapEvidence::Removed => "removed",
+    };
+    let withheld = result.withheld.map(|reason| match reason {
+        acoustic::Withheld::MissingOrAmbiguousBoundary => "missing-or-ambiguous-boundary",
+        acoustic::Withheld::BoundaryOrder => "boundary-order",
+        acoustic::Withheld::UnknownGap => "unknown-gap",
+    });
+    json(&serde_json::json!({
+        "algorithm": acoustic::ALGORITHM,
+        "clock": result.clock,
+        "evidence": "local-spectral-anchors",
+        "before": match_evidence(&result.before),
+        "after": match_evidence(&result.after),
+        "inside": result.inside.as_ref().map(match_evidence),
+        "gap": gap,
+        "withheld": withheld,
+        "totalSamples": result.total_samples,
+        "interval": result.interval.map(|interval| serde_json::json!({
+            "startSample": interval.start_sample,
+            "endSample": interval.end_sample,
+            "uncertaintySamples": interval.uncertainty_samples,
+        })),
+    }))
 }

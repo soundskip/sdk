@@ -1,11 +1,11 @@
 # Soundskip web binding
 
-In-memory v1 identity and exact PCM/MP3 annotation matching in browser WebAssembly.
+Local audio annotation matching in browser WebAssembly.
 
-Use this binding with audio already available to your application. Calls return
-candidate intervals with their clock and exact-anchor evidence; they never play,
-upload, or skip audio. Decoding, resampling, streaming, and acoustic matching are
-outside this API.
+Use exact v1 PCM/MP3 matching in batch or incremental streams, or opt into local
+acoustic PCM matching. Candidates include their clock and evidence; they never
+play, upload, or skip audio. Supply audio already available to your application
+and handle decoding and resampling outside this binding.
 
 ## Build
 
@@ -28,8 +28,8 @@ ignored output to `pkg/browser/`. Commit source and locks, not generated output.
 
 The Node example uses generated noise samples and prints a candidate interval
 from 2000 to 3000 milliseconds with clock `pcm-8000hz`. Tests execute the built
-Wasm, including MP3 frame matching and failure cases; native Rust tests are not a
-substitute.
+Wasm, including arbitrary stream chunking, explicit completion, and strict
+acoustic withholding; native Rust tests are not a substitute.
 
 ## Usage
 
@@ -46,8 +46,11 @@ const result = soundskip.resolvePcm(listenerMono8kSamples, episode, JSON.stringi
 
 Initialization accepts loaded Wasm bytes or a WebAssembly.Module and does no I/O.
 Operations use Int16Array PCM samples or Uint8Array MP3 bytes. See
-[the API contract](docs/api.md) for clocks, errors, and exact-match limitations,
-and [CI instructions](docs/ci.md) for the complete check command.
+[the API contract](docs/api.md) for `createPcmMatcher`/`createMp3Matcher`,
+`markAcousticPcm`/`resolveAcousticPcm`, clocks, and errors. Streams return no
+candidates before explicit complete EOF. Acoustic documents stay separate from
+v1, and the default policy withholds unknown inside content. Every result is a
+proposal, not permission to skip. See [CI instructions](docs/ci.md) for checks.
 
 After building, `examples/browser.html` can run on an existing local static host.
 It loads only the Wasm code and generates its samples in memory. No audio files

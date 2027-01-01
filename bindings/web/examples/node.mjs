@@ -7,4 +7,12 @@ const api = createSoundskip(code);
 const key = api.episodeKey(api.podcastKey("guid", "synthetic-podcast"), "synthetic-episode");
 const audio = pcm(5000);
 const manifest = api.markPcm(audio, key, 2000, 3000);
-console.log(JSON.stringify(api.resolvePcm(audio, key, JSON.stringify(manifest)), null, 2));
+const matcher = api.createPcmMatcher(key, JSON.stringify(manifest), audio.byteLength);
+try {
+  for (let at = 0; at < audio.length; at += 997) {
+    matcher.push(audio.subarray(at, at + 997));
+  }
+  console.log(JSON.stringify(matcher.finish("complete"), null, 2));
+} finally {
+  matcher.cancel();
+}
