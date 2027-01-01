@@ -9,6 +9,7 @@ publish = false
 default = []
 client = ["dep:url"]
 http = ["client", "dep:ureq", "dep:rustls", "dep:log"]
+media = ["dep:symphonia"]
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
@@ -21,6 +22,7 @@ url = { version = "2", optional = true }
 log = { version = "0.4", optional = true }
 ureq = { version = "~3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+symphonia = { version = "0.5.5", optional = true, default-features = false, features = ["aac", "isomp4", "mp3", "pcm", "wav"] }
 
 [dev-dependencies]
 tempfile = "3"

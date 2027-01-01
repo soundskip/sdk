@@ -3,6 +3,8 @@
 pub mod acoustic;
 #[cfg(feature = "client")]
 pub mod client;
+#[cfg(feature = "media")]
+pub mod media;
 pub mod identity;
 pub mod mp3;
 pub mod stream;
