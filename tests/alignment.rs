@@ -19,6 +19,24 @@ fn noise(mut state: u64, count: usize) -> Vec<i16> {
         .collect()
 }
 
+fn block_noise(mut state: u64, count: usize) -> Vec<i16> {
+    let blocks: Vec<_> = (0..8).map(|i| noise(state + i, 160)).collect();
+    let mut result = Vec::new();
+    while result.len() < count {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        let gain = 1 + (state / 8) % 12;
+        result.extend(
+            blocks[state as usize % 8]
+                .iter()
+                .map(|&v| (i64::from(v) * gain as i64 / 12) as i16),
+        );
+    }
+    result.truncate(count);
+    result
+}
+
 fn warp(source: &[i16], ratio: f64, drift: f64) -> Vec<i16> {
     let mut result = Vec::new();
     let mut position = 0.0;
@@ -123,6 +141,39 @@ fn replacement_repeated_and_unrelated_withhold() {
         assert_ne!(result.withheld, Some(Withheld::WorkLimit));
         if (2..=4).contains(&case) {
             assert_eq!(result.withheld, Some(Withheld::AmbiguousInside));
+        }
+    }
+}
+
+#[test]
+fn brief_substitutions_across_seeds_and_locations_withhold() {
+    for seed in [123, 719, 9081] {
+        let source = block_noise(seed, 12 * 8000);
+        let doc = alignment::mark(&source, 4 * 8000, 8 * 8000).unwrap();
+        assert!(
+            alignment::align(&doc, &source, inside())
+                .unwrap()
+                .interval
+                .is_some()
+        );
+        for position in [
+            4 * 8000 + 1301,
+            4 * 8000 + 48 * 128,
+            6 * 8000 + 37,
+            8 * 8000 - 1601,
+        ] {
+            let mut reversed = source[position..position + 160].to_vec();
+            reversed.reverse();
+            for replacement in [noise(seed + 991, 160), reversed] {
+                let mut local = source.clone();
+                local[position..position + 160].copy_from_slice(&replacement);
+                let report = alignment::align(&doc, &local, inside()).unwrap();
+                assert!(
+                    report.interval.is_none(),
+                    "seed={seed}, position={position}: {report:?}"
+                );
+                assert_ne!(report.withheld, Some(Withheld::WorkLimit));
+            }
         }
     }
 }
@@ -296,7 +347,7 @@ fn bounds_silence_and_work_limits_fail_closed() {
     assert!(alignment::mark(&tone, 0, tone.len() as u64).is_err());
     assert!(alignment::align(&doc, &vec![0; 600 * 8000 + 1], inside()).is_err());
     assert!(alignment::mark(&vec![0; 121 * 8000], 0, 121 * 8000).is_err());
-    for limit in [0, 10, 10000] {
+    for limit in [0, 10, 10000, 200000] {
         let result = alignment::align(
             &doc,
             &source,
@@ -309,6 +360,9 @@ fn bounds_silence_and_work_limits_fail_closed() {
         assert_eq!(result.withheld, Some(Withheld::WorkLimit));
         assert_eq!(result.work, limit);
         assert!(result.interval.is_none());
+        if limit == 200000 {
+            assert_eq!(result.verified_blocks, result.inside_blocks);
+        }
         if result.verified_blocks == 0 {
             assert_eq!(result.minimum_similarity, 0.0);
         }

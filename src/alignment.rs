@@ -17,6 +17,9 @@ const MAX_LOCAL: usize = 600 * 8_000;
 const MIN_SIMILARITY: f64 = 0.94;
 const UNIQUENESS_MARGIN: f64 = 0.025;
 const MAX_FRAME_DISTANCE: f64 = 0.40;
+const DETAIL_WINDOW: usize = 256;
+const DETAIL_HOP: usize = 128;
+const DETAIL_RADIUS: i32 = 128;
 const RATES: [f64; 13] = [
     0.94, 0.95, 0.96, 0.97, 0.98, 0.99, 1.0, 1.01, 1.02, 1.03, 1.04, 1.05, 1.06,
 ];
@@ -37,7 +40,7 @@ pub enum ContextRequirement {
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
     pub context: ContextRequirement,
-    /// Maximum feature comparisons, including uniqueness searches. Exhaustion withholds.
+    /// Maximum spectral comparisons and detail sample pairs. Exhaustion withholds.
     pub max_work: u64,
 }
 
@@ -53,6 +56,7 @@ impl Default for Options {
 #[derive(Clone, Debug)]
 pub struct Document {
     inside: Vec<Feature>,
+    detail: Vec<f64>,
     before: Option<Vec<Feature>>,
     after: Option<Vec<Feature>>,
 }
@@ -98,7 +102,7 @@ impl Feature {
     }
 }
 
-/// Retains only spectral features. Marks need at least three nonoverlapping feature blocks.
+/// Retains spectral and low-pass temporal evidence. Marks need at least three feature blocks.
 pub fn mark(reference: &[i16], start_sample: u64, end_sample: u64) -> Result<Document, Error> {
     if reference.len() > MAX_LOCAL
         || start_sample >= end_sample
@@ -133,6 +137,7 @@ pub fn mark(reference: &[i16], start_sample: u64, end_sample: u64) -> Result<Doc
     }
     Ok(Document {
         inside,
+        detail: low_pass(&reference[start..end]),
         before,
         after,
     })
@@ -165,6 +170,7 @@ pub fn align(document: &Document, local: &[i16], options: Options) -> Result<Rep
     if options.max_work == 0 {
         return Ok(withhold(report, Withheld::WorkLimit));
     }
+    let local_samples = local;
     let local: Vec<Vec<Feature>> = RATES
         .iter()
         .map(|&rate| rate_features(local, rate))
@@ -187,6 +193,16 @@ pub fn align(document: &Document, local: &[i16], options: Options) -> Result<Rep
         if !timing_consistent(&found[i - 1], &found[i], parts[i - 1].len()) {
             return Ok(withhold(report, Withheld::InconsistentTiming));
         }
+    }
+    if let Err(reason) = verify_detail(
+        &document.detail,
+        &low_pass(local_samples),
+        &parts,
+        &found,
+        &mut report.work,
+        options.max_work,
+    ) {
+        return Ok(withhold(report, reason));
     }
     for (context, before) in [(&document.before, true), (&document.after, false)] {
         if report.matched_contexts >= required {
@@ -336,6 +352,138 @@ fn timing_consistent(previous: &Hit, next: &Hit, frames: usize) -> bool {
     advance >= span * 0.94 - 1.0
         && advance <= span * 1.06 + 1.0
         && (advance - span * previous.rate).abs() <= 2.0
+}
+
+fn low_pass(samples: &[i16]) -> Vec<f64> {
+    (0..samples.len())
+        .map(|i| {
+            [1.0, 4.0, 6.0, 4.0, 1.0]
+                .iter()
+                .enumerate()
+                .map(|(k, weight)| {
+                    weight * f64::from(samples[(i + k).saturating_sub(2).min(samples.len() - 1)])
+                })
+                .sum::<f64>()
+                / 16.0
+        })
+        .collect()
+}
+
+fn detail_similarity(
+    reference: &[f64],
+    local: &[f64],
+    start: f64,
+    rate: f64,
+    work: &mut u64,
+    limit: u64,
+) -> Result<f64, Withheld> {
+    if start < 0.0 || start + (reference.len() - 1) as f64 * rate >= (local.len() - 1) as f64 {
+        return Ok(-1.0);
+    }
+    let cost = (reference.len() / 2) as u64;
+    if limit - *work < cost {
+        *work = limit;
+        return Err(Withheld::WorkLimit);
+    }
+    *work += cost;
+    let (mut xy, mut xx, mut yy, mut x, mut y) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    for (i, &a) in reference.iter().enumerate().step_by(2) {
+        let position = start + i as f64 * rate;
+        let left = position as usize;
+        let fraction = position - left as f64;
+        let b = local[left] * (1.0 - fraction) + local[left + 1] * fraction;
+        xy += a * b;
+        xx += a * a;
+        yy += b * b;
+        x += a;
+        y += b;
+    }
+    let n = cost as f64;
+    let energy = ((xx - x * x / n) * (yy - y * y / n)).max(0.0).sqrt();
+    Ok(if energy > 1e-6 {
+        ((xy - x * y / n) / energy).clamp(-1.0, 1.0)
+    } else {
+        -1.0
+    })
+}
+
+fn verify_detail(
+    reference: &[f64],
+    local: &[f64],
+    parts: &[&[Feature]],
+    hits: &[Hit],
+    work: &mut u64,
+    limit: u64,
+) -> Result<(), Withheld> {
+    let mut block = 0;
+    let mut block_start = 0;
+    let mut previous: Option<(usize, f64)> = None;
+    // Filter-edge padding stays outside the returned interior; interior seams and the tail are checked.
+    let tail = reference.len() - DETAIL_WINDOW - DETAIL_HOP;
+    for position in (DETAIL_HOP..tail)
+        .step_by(DETAIL_HOP)
+        .chain(std::iter::once(tail))
+    {
+        while block + 1 < hits.len() && position >= block_start + parts[block].len() * HOP {
+            block_start += parts[block].len() * HOP;
+            block += 1;
+        }
+        let hit = hits[block];
+        let path_rate = if block + 1 < hits.len() {
+            (hits[block + 1].start - hit.start) as f64 * LOCAL_HOP as f64
+                / (parts[block].len() * HOP) as f64
+        } else {
+            hit.rate
+        };
+        let predicted =
+            (hit.start * LOCAL_HOP) as f64 + (position - block_start) as f64 * path_rate;
+        let rate = hit.rate;
+        let window = &reference[position..position + DETAIL_WINDOW];
+        let mut best = (-1.0, predicted);
+        for offset in (-DETAIL_RADIUS..=DETAIL_RADIUS).step_by(2) {
+            let start = predicted + f64::from(offset);
+            let similarity = detail_similarity(window, local, start, rate, work, limit)?;
+            if similarity > best.0 {
+                best = (similarity, start);
+            }
+        }
+        let coarse = best.1;
+        for offset in -7..=7 {
+            let start = coarse + f64::from(offset) / 4.0;
+            let similarity = detail_similarity(window, local, start, rate, work, limit)?;
+            if similarity > best.0 {
+                best = (similarity, start);
+            }
+        }
+        let center = best.1 + (DETAIL_WINDOW / 2) as f64 * rate;
+        for delta in -5..=5 {
+            let refined_rate = rate + f64::from(delta) * 0.002;
+            if !(0.94..=1.06).contains(&refined_rate) {
+                continue;
+            }
+            for phase in -2..=2 {
+                let start =
+                    center - (DETAIL_WINDOW / 2) as f64 * refined_rate + f64::from(phase) / 4.0;
+                let similarity =
+                    detail_similarity(window, local, start, refined_rate, work, limit)?;
+                if similarity > best.0 {
+                    best = (similarity, start);
+                }
+            }
+        }
+        if best.0 < MIN_SIMILARITY {
+            return Err(Withheld::MissingInside);
+        }
+        if let Some((last_position, last_start)) = previous {
+            let advance = best.1 - last_start;
+            let span = (position - last_position) as f64;
+            if !(span * 0.94 - 2.0..=span * 1.06 + 2.0).contains(&advance) {
+                return Err(Withheld::InconsistentTiming);
+            }
+        }
+        previous = Some((position, best.1));
+    }
+    Ok(())
 }
 
 fn informative(features: &[Feature]) -> bool {
