@@ -1,5 +1,51 @@
 # Independent P4.5 results
 
+The original matchers lost editorial audio. After adding checks inside the
+marked interval, neither profile returned a wrong candidate on the measured
+cases below. **The full variants gate still failed**, and the older broad
+replacement test still misses its recall target. All runs use synthetic audio.
+They do not establish safety on podcasts or authorize automatic skips.
+
+## After the interior checks
+
+These runs use seed 20260405 and the corrected 48 kHz MP3 fixture. Encoding
+rates differ from the earlier baseline, so changes in codec recall cannot be
+attributed solely to the matchers. All source and worker hashes stayed stable
+within each run. See the [simulation procedure](p45-simulation.md) for the
+coverage definitions and work limits.
+
+### Variants
+
+Of 540 requests, **480 were measured, 180 resolved and 300 abstained**.
+The other 60 lacked the two required outside contexts (intro, outro or
+inside-only). These are API errors, not safe abstentions. The CI gate accounts
+for those rejections and passed. The full gate requires all cases measured
+and failed.
+
+- Zero wrong candidates, zero editorial loss in proposals or raw reference
+  intervals. Sponsor coverage was 7,254,240 samples with 10,277,564 missed.
+- Each of the six known controls covered all sponsor samples in 20/20 cases:
+  original, alternative, multiple breaks, complete adjacent ads, gain and MP3.
+  The multi-break baseline covered both breaks in only 7/20.
+- No proposals for unseen fills, speed changes or drift. All twenty 20 ms
+  substitutions were withheld. A [separate 10 ms test](../docs/variants.md#retained-edge-diagnostic)
+  reproduces an earlier failure that survived the first per-window check.
+- The median request took 79 ms, p95 231 ms. Peak worker RSS was 3,801,088
+  bytes. The one-hour request took **30.767 s wall, 28.460 s CPU**, missing
+  the 30 s wall target while other checks ran. This is a host measurement.
+
+### Alignment
+
+The first corrected 270-case replay used 60-second long controls. All 270
+were measured. No wrong candidates or editorial loss, but only **8/10**
+multi-break cases reached the required per-break coverage. The other two
+exhausted the comparison budget. Both quality gates failed. Sponsor coverage
+was 5,459,184 samples with 3,306,078 missed. The other five known controls
+reached 10/10 each. The phone proxy also failed (p95 7,344 ms wall, 4,450 ms
+CPU). Alignment rejects recordings longer than ten minutes.
+
+## Historical baseline
+
 The independent seed-20260405 runs found **18 wrong strong candidates / 360 ms
 editorial loss in 540 variants cases** and **two wrong acoustic interiors / 40 ms
 editorial loss in 270 alignment cases**. Variants also missed complete second

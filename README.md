@@ -72,6 +72,12 @@ inside the break, so it missed all 200 cases with replacement ads. Easy-case
 recall was 400/600, below the 95% target. These results describe generated audio,
 not accuracy on podcasts.
 
+The [variant and alignment experiments](experiments/results-p45.md) test ads
+that someone has already marked. Neither profile identifies an unseen ad.
+Short changes can escape detection, and the alignment profile keeps a filtered
+copy of the marked audio in memory. Keep it private. A match is a suggestion
+for review, never permission to skip.
+
 Run `cargo test --locked --all-features` for the Rust suite. See
 [offline benchmarks](experiments/README.md) and
 [server interoperability](docs/interoperability.md) for the codec and
