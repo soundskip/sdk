@@ -73,7 +73,8 @@ jobs:
         env:
           SOUNDSKIP_TEST_DATABASE_URL: postgresql://soundskip:disposable-integration-only@127.0.0.1:5432/soundskip_interop?sslmode=disable
           RUSTUP_TOOLCHAIN: stable
-        run: >-
-          python3 sdk/scripts/interoperability.py
-          --sdk sdk --server server --protocol protocol
-          --disposable-database
+        run: |
+          python3 -m unittest discover -s sdk/scripts -p 'test_*.py' -v
+          python3 sdk/scripts/interoperability.py \
+            --sdk sdk --server server --protocol protocol \
+            --disposable-database

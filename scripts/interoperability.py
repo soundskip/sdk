@@ -40,18 +40,30 @@ class Harness:
         self.http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     def run(self, args, *, env=None, cwd=None, ok=True, label=None, timeout=60):
-        result = subprocess.run(
-            [str(a) for a in args], cwd=cwd, env=self.env | (env or {}),
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout,
-        )
         name = label or Path(args[0]).name
-        check((result.returncode == 0) == ok, f"{name}: unexpected exit status")
+        try:
+            result = subprocess.run(
+                [str(a) for a in args], cwd=cwd, env=self.env | (env or {}),
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            raise Failure(f"{name}: timed out after {timeout}s") from None
+        except OSError:
+            raise Failure(f"{name}: could not start command") from None
+        expected = "zero" if ok else "nonzero"
+        check((result.returncode == 0) == ok,
+              f"{name}: exit status {result.returncode} (expected {expected})")
         if not ok:
             check(not result.stdout, f"{name}: failure leaked partial output")
         return result.stdout
 
     def json(self, args, **kwargs):
-        return json.loads(self.run(args, **kwargs))
+        output = self.run(args, **kwargs)
+        try:
+            return json.loads(output)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            name = kwargs.get("label") or Path(args[0]).name
+            raise Failure(f"{name}: invalid JSON output") from None
 
     def start(self, args, *, env=None):
         process = subprocess.Popen(
@@ -70,6 +82,11 @@ class Harness:
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait(timeout=5)
+
+    def quiesce(self, process, *, label):
+        check(process.poll() is None, f"{label}: writer exited before capture")
+        self.stop(process)
+        check(process.returncode == 0, f"{label}: writer exit status {process.returncode}")
 
     def request(self, url, *, body=None, credential=None):
         headers = {}
@@ -191,7 +208,7 @@ def identity(h, protocol, rust, ctl):
                 h.run([binary, *args], ok=False, label="invalid identity: " + vector["name"])
         else:
             skipped += 1
-    print(f"identity: {len(vectors['vectors'])} vectors; {skipped} JSON-only invalid inputs not representable in argv")
+    print(f"identity: {len(vectors['vectors'])} vectors; {skipped} JSON-only invalid inputs not representable in argv", flush=True)
 
 
 def mp3_vectors(h, protocol, rust):
@@ -236,21 +253,25 @@ def mp3_vectors(h, protocol, rust):
                   "MP3 resolution mismatch: " + case["name"])
         if "segments" not in case and case["outcome"] != "declined":
             cases.append((file, case["resolvedMs"]))
-    print(f"MP3: CLI mark and {len(vectors['cases'])} protocol resolution cases")
+    print(f"MP3: CLI mark and {len(vectors['cases'])} protocol resolution cases", flush=True)
     return key, reference, annotations, cases
 
 
 def roundtrip(h, protocol, rust, ctl, community, sync, dsn, key, reference, annotations, cases):
     db_env = {"SOUNDSKIP_DATABASE_URL": dsn}
-    h.run([community, "-admin", "migrate"], env=db_env)
-    admin = h.json([community, "-admin", "bootstrap"], env=db_env)
+    h.run([community, "-admin", "migrate"], env=db_env, label="community migrate")
+    admin = h.json([community, "-admin", "bootstrap"], env=db_env, label="community bootstrap")
     published = h.root / "resolved"
     published.mkdir()
     address = loopback()
     origin = "http://" + address
     playback = "/v1/episodes/" + key + "/segments"
-    writer = h.start([community, "-publish-dir", published, "-addr", address, "-enable-writes"], env=db_env)
-    h.await_status(origin + playback, 404, writer)
+    def start_writer(status):
+        process = h.start([community, "-publish-dir", published, "-addr", address, "-enable-writes"], env=db_env)
+        h.await_status(origin + playback, status, process)
+        return process
+
+    writer = start_writer(404)
 
     def client(command, *args, credential=None, invite=None):
         env = {}
@@ -258,7 +279,7 @@ def roundtrip(h, protocol, rust, ctl, community, sync, dsn, key, reference, anno
             env["SOUNDSKIP_CREDENTIAL"] = credential
         if invite:
             env["SOUNDSKIP_INVITE"] = invite
-        return h.json([ctl, command, "--url", origin, *args], env=env)
+        return h.json([ctl, command, "--url", origin, *args], env=env, label="community " + command)
 
     def drain_publication():
         deadline = time.monotonic() + 20
@@ -270,6 +291,12 @@ def roundtrip(h, protocol, rust, ctl, community, sync, dsn, key, reference, anno
                 return
             time.sleep(0.1)
         raise Failure("publication outbox did not drain")
+
+    def capture_snapshot(label):
+        drain_publication()
+        # HTTP visibility and an empty outbox can precede release of the source lock.
+        h.quiesce(writer, label=label)
+        return h.json([sync, "publish", "-source", published, "-root", publication], label=label)
 
     contributors = []
     for index in range(2):
@@ -294,7 +321,7 @@ def roundtrip(h, protocol, rust, ctl, community, sync, dsn, key, reference, anno
         status, _ = h.request(origin + "/v1/community/observations", body=body,
                               credential=contributors[0]["credential"])
         check(status == 400, "HTTP accepted invalid document: " + vector["name"])
-    print(f"validation: {len(invalid)} strict invalid documents rejected by Rust, Go CLI, and HTTP")
+    print(f"validation: {len(invalid)} strict invalid documents rejected by Rust, Go CLI, and HTTP", flush=True)
 
     observations = []
     for index, actor in enumerate(contributors):
@@ -312,7 +339,7 @@ def roundtrip(h, protocol, rust, ctl, community, sync, dsn, key, reference, anno
     check(client("retrieve", "--episode", key) == json.loads(accepted), "Go retrieval mismatch")
 
     publication, mirror = h.root / "publication", h.root / "mirror"
-    pointer = h.json([sync, "publish", "-source", published, "-root", publication])
+    pointer = capture_snapshot("initial snapshot")
     upstream_address, mirror_address = loopback(), loopback()
     upstream = "http://" + upstream_address
     mirror_url = "http://" + mirror_address
@@ -321,11 +348,12 @@ def roundtrip(h, protocol, rust, ctl, community, sync, dsn, key, reference, anno
 
     def synchronize(expected_status):
         mirrored = h.json([sync, "mirror", "-upstream", upstream, "-root", mirror,
-                           "-timeout", "10s", "-attempts", "1"])
+                           "-timeout", "10s", "-attempts", "1"], label="mirror update")
         check(mirrored == pointer, "mirror pointer differs from publisher")
         h.await_status(mirror_url + playback, expected_status, reader)
 
-    h.json([sync, "mirror", "-upstream", upstream, "-root", mirror, "-timeout", "10s", "-attempts", "1"])
+    h.json([sync, "mirror", "-upstream", upstream, "-root", mirror, "-timeout", "10s", "-attempts", "1"],
+           label="initial mirror")
     reader = h.start([sync, "serve", "-root", mirror, "-addr", mirror_address])
     h.await_status(mirror_url + playback, 200, reader)
 
@@ -339,16 +367,15 @@ def roundtrip(h, protocol, rust, ctl, community, sync, dsn, key, reference, anno
             check([[s["startMs"], s["endMs"]] for s in result["segments"]] == expected,
                   "mirror playback resolution mismatch")
 
-    h.stop(writer)
     resolve_mirror()
-    writer = h.start([community, "-publish-dir", published, "-addr", address, "-enable-writes"], env=db_env)
-    h.await_status(origin + playback, 200, writer)
-    for action, status in [("hide", 404), ("restore", 200), ("hide", 404)]:
+    writer = start_writer(200)
+    transitions = [("hide", 404), ("restore", 200), ("hide", 404)]
+    for index, (action, status) in enumerate(transitions):
         client("moderate", "--observation", observations[0], "--action", action,
                "--reason", "synthetic integration check", credential=admin["credential"])
         h.await_status(origin + playback, status, writer)
         previous = pointer
-        pointer = h.json([sync, "publish", "-source", published, "-root", publication])
+        pointer = capture_snapshot(f"moderation {index + 1} {action} snapshot")
         check(pointer["revision"] > previous["revision"], "publication revision did not advance")
         changes_url = upstream + "/snapshots/" + pointer["snapshot"] + "/changes.json"
         changes_status, raw_changes = h.request(changes_url)
@@ -359,10 +386,11 @@ def roundtrip(h, protocol, rust, ctl, community, sync, dsn, key, reference, anno
         synchronize(status)
         if status == 200:
             resolve_mirror()
-    h.stop(writer)
+        if index + 1 < len(transitions):
+            writer = start_writer(status)
     h.stop(source)
     check(h.request(mirror_url + playback)[0] == 404, "offline mirror retained removed coverage")
-    print("community: invitations, trusted corroboration, replay, publication, mirror playback, hide/restore/hide tombstones")
+    print("community: invitations, trusted corroboration, replay, publication, mirror playback, hide/restore/hide tombstones", flush=True)
 
 
 def main():
@@ -383,12 +411,14 @@ def main():
             revision = h.run(["git", "-C", path, "rev-parse", "HEAD"]).decode().strip()
             dirty = bool(h.run(["git", "-C", path, "status", "--porcelain"]))
             print(name + ": " + revision + (" (dirty)" if dirty else " (clean)"), flush=True)
-        h.run(["cargo", "build", "--locked", "--manifest-path", sdk / "Cargo.toml", "--bin", "soundskip"], timeout=600)
+        h.run(["cargo", "build", "--locked", "--manifest-path", sdk / "Cargo.toml", "--bin", "soundskip"],
+              timeout=600, label="build Rust CLI")
         rust = h.root / "target/debug/soundskip"
         binaries = {}
         for command in ("soundskip-community", "soundskip-ctl", "soundskip-sync"):
             binary = h.root / command
-            h.run(["go", "build", "-mod=readonly", "-trimpath", "-o", binary, "./cmd/" + command], cwd=server, timeout=300)
+            h.run(["go", "build", "-mod=readonly", "-trimpath", "-o", binary, "./cmd/" + command],
+                  cwd=server, timeout=300, label="build " + command)
             binaries[command] = binary
         ctl = binaries["soundskip-ctl"]
         identity(h, protocol, rust, ctl)
