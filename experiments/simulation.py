@@ -35,6 +35,7 @@ FAMILIES = (
     "editorial-between-anchors", "silence", "unrelated", "corrupt", "incomplete", "long",
 )
 EASY = {"identical", "variable-fill", "midroll", "multi-break", "gain", "normalization"}
+KNOWN_INSIDE = ("identical", "midroll", "gain", "normalization", "fades", "reencode", "long")
 NEGATIVE = {"duplicate", "repeat-transition", "silence", "unrelated", "corrupt", "incomplete"}
 
 
@@ -299,6 +300,14 @@ def percentile(values, fraction):
     return sorted(values)[min(len(values) - 1, math.ceil(len(values) * fraction) - 1)] if values else None
 
 
+def positive_recall(rows):
+    correct = sum(row["status"] == "resolved" and row.get("metrics", {}).get("sponsorHitMs", 0) > 0
+                  and row["metrics"]["editorialLossMs"] == 0 and row["metrics"]["sponsorMissMs"] == 0
+                  for row in rows)
+    return {"cases": len(rows), "measured": sum(row["status"] != "not-run" for row in rows),
+            "fullyCorrect": correct, "recall": correct / len(rows) if rows else 0}
+
+
 def summarize(rows, elapsed_ms, peak_rss, thresholds):
     measured = [row for row in rows if row["status"] != "not-run"]
     costs = [row["metrics"] for row in measured if "metrics" in row]
@@ -337,9 +346,20 @@ def summarize(rows, elapsed_ms, peak_rss, thresholds):
         by_family[family] = {"cases": len(group), "statuses": dict(Counter(row["status"] for row in group)),
                              "wrongCandidates": sum(row.get("metrics", {}).get("wrongSkips", 0) for row in group),
                              "editorialLossMs": sum(row.get("metrics", {}).get("editorialLossMs", 0) for row in group)}
+    known_rows = [row for row in rows if row["family"] in KNOWN_INSIDE]
+    known = {**positive_recall(known_rows), "minRecall": 0.95,
+             "byFamily": {family: positive_recall([row for row in known_rows if row["family"] == family])
+                          for family in KNOWN_INSIDE}}
+    # Keep broad replacement recall independent of the supported known-inside cohort.
+    known_checks = {key: value for key, value in checks.items() if key != "easyRecall"}
+    known_checks.update(wrongCandidates=wrong == 0, editorialLoss=loss == 0,
+                        positiveRecall=known["recall"] >= known["minRecall"])
+    known_checks.update({f"familyRecall:{family}": group["recall"] >= known["minRecall"]
+                         for family, group in known["byFamily"].items()})
+    known.update(checks=known_checks, passed=all(known_checks.values()))
     return {"totals": totals, "byFamily": by_family, "coverage": dict(sorted(Counter(row["family"] for row in rows).items())),
             "measuredCoverage": dict(sorted(Counter(row["family"] for row in measured).items())),
-            "checks": checks, "passed": all(checks.values())}
+            "checks": checks, "passed": all(checks.values()), "knownInside": known}
 
 
 def run(args):
@@ -395,9 +415,10 @@ def run(args):
                   "maxRssBytes": args.max_rss_mib * 1024 * 1024}
     summary = summarize(rows, (time.perf_counter() - started) * 1000,
                         benchmark.rss(resource.RUSAGE_SELF) + (benchmark.rss(resource.RUSAGE_CHILDREN) if args.worker else 0), thresholds)
-    summary["checks"]["harnessUnchanged"] = all(fixtures.digest(path) == source_hashes[key]
-                                                for key, path in source_paths.items())
-    summary["passed"] = all(summary["checks"].values())
+    unchanged = all(fixtures.digest(path) == source_hashes[key] for key, path in source_paths.items())
+    for gates in (summary, summary["knownInside"]):
+        gates["checks"]["harnessUnchanged"] = unchanged
+        gates["passed"] = all(gates["checks"].values())
     return {"schemaVersion": 1, "seed": args.seed, "configuration": {
                 "profile": args.profile, "startIndex": args.start_index, "cases": args.cases,
                 "longMs": args.long_ms, "ffmpeg": args.ffmpeg}, **source_hashes,
@@ -419,12 +440,17 @@ def main():
     method.add_argument("--plugin", help="importable Python module exposing make_backend()")
     method.add_argument("--worker", help="persistent local JSONL command; trusted executable only")
     parser.add_argument("--ffmpeg", action="store_true")
+    parser.add_argument("--check-known-inside", action="store_true",
+                        help="use known-inside smoke gates for exit status; requires --ffmpeg and --worker; "
+                             "broad gates remain reported")
     parser.add_argument("--min-easy-recall", type=float, default=0.95)
     parser.add_argument("--max-resolve-ms", type=float, default=2000)
     parser.add_argument("--max-long-resolve-ms", type=float, default=30000)
     parser.add_argument("--max-rss-mib", type=int, default=512)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if args.check_known_inside and (args.profile != "smoke" or not args.ffmpeg or not args.worker):
+        parser.error("--check-known-inside requires --profile smoke, --ffmpeg and --worker")
     args.cases = args.cases if args.cases is not None else (44 if args.profile == "smoke" else 2200)
     args.long_ms = args.long_ms if args.long_ms is not None else (60000 if args.profile == "smoke" else 3600000)
     if not 1 <= args.cases <= 100000 or not 6000 <= args.long_ms <= 86400000 or args.start_index < 0:
@@ -434,9 +460,14 @@ def main():
             not math.isfinite(args.max_long_resolve_ms) or args.max_long_resolve_ms <= 0 or args.max_rss_mib <= 0):
         parser.error("thresholds must be finite and positive; recall must be 0..1")
     report = run(args)
+    report["exitGate"] = "knownInside" if args.check_known_inside else "broad"
+    report["broadGateResult"] = "PASSED" if report["passed"] else "FAILED"
+    report["knownInside"]["gateResult"] = "PASSED" if report["knownInside"]["passed"] else "FAILED"
     args.output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
-    print(json.dumps({"totals": report["totals"], "checks": report["checks"]}))
-    raise SystemExit(0 if report["passed"] else 1)
+    print(json.dumps({key: report[key] for key in ("totals", "checks", "passed", "broadGateResult",
+                                                 "knownInside", "exitGate")}))
+    passed = report["knownInside"]["passed"] if args.check_known_inside else report["passed"]
+    raise SystemExit(0 if passed else 1)
 
 
 if __name__ == "__main__":

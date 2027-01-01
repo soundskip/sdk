@@ -93,6 +93,46 @@ its expected exit status is 1. `--backend abstain` is a metric control and also
 fails recall. Thresholds express local test policy, not confidence probabilities.
 No backend emits player commands or contributions.
 
+## Known-inside smoke gate
+
+`--check-known-inside` selects a separate exit gate for a worker smoke run with
+`--ffmpeg`. Build and run the strict Rust acoustic worker from the SDK checkout:
+
+```sh
+cargo build --offline --locked --release --example simulation_worker
+python3 experiments/simulation.py --profile smoke --ffmpeg --check-known-inside \
+  --worker './target/release/examples/simulation_worker --engine acoustic' \
+  --output /tmp/rust-known-inside-smoke.json
+```
+
+The flag changes only which gate determines exit status. Both console JSON and
+the saved report retain the complete broad `totals`, `checks`, and `passed`
+result, plus `broadGateResult` (`PASSED` or `FAILED`). `knownInside` contains the
+separate measurements and checks; `exitGate` identifies the exit policy. Without
+the flag, the broad result still determines exit status. Comprehensive runs,
+non-worker runs, and runs without `--ffmpeg` reject the flag.
+
+The known-inside gate requires zero errors, omissions, wrong candidates,
+editorial-loss milliseconds, or negative-family predictions across the entire
+suite, with all families measured. Existing latency, memory, and unchanged-source
+gates also apply. At least 95% of the known-inside cohort must be fully correct,
+both overall and independently in each family: identical, midroll, gain,
+normalization, fades, reencode, and long. The 95% threshold is fixed and does not
+follow `--min-easy-recall`. A positive requires `resolved`, positive sponsor-hit
+milliseconds, zero sponsor miss, and zero editorial loss. Empty resolved results
+and abstentions cannot count as positives. Requested but unmeasured cases remain
+in the cohort denominator; a missing family has zero recall. Default smoke has
+14 cohort cases, two per family.
+
+Strict acoustic smoke resolves 14/14 cohort cases while its broad easy recall
+remains **FAILED**, 8/12. The recorded comprehensive result remains **FAILED**,
+400/600 broad easy cases; variable-fill and multi-break account for the missed
+200 cases. See [Rust engine results](results-rust.md) for all measurements. The
+separate smoke gate does not relax those failures, change their thresholds, or
+establish support for replacement ads. All rows and missed sponsor milliseconds
+remain visible, including families outside the known-inside cohort. Passing this
+synthetic check is neither a real-world accuracy estimate nor permission to skip.
+
 ## Attaching Rust APIs
 
 Keep the benchmark adapter outside the library's public wire format. Do not
@@ -101,7 +141,8 @@ local JSONL transport into whichever APIs integration adopts.
 
 ```sh
 python3 experiments/simulation.py --profile smoke --ffmpeg \
-  --worker './target/release/simulation-worker' --output /tmp/rust-simulation.json
+  --worker './target/release/examples/simulation_worker --engine acoustic' \
+  --output /tmp/rust-simulation.json
 ```
 
 The harness writes one request line, waits for one response line, then reuses the
