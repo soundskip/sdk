@@ -1,0 +1,16 @@
+{
+  "name": "@soundskip/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "sh scripts/build.sh",
+    "test": "node --test tests/smoke.mjs",
+    "test:types": "tsc --project tests/tsconfig.json",
+    "example": "node examples/node.mjs"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}
