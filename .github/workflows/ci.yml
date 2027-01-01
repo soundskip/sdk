@@ -14,9 +14,19 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
+  cache-windows:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable test --locked --test cache
+
+  rust:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,11 +42,26 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - run: cargo test --locked --all-features
+      - run: cargo test --locked --example simulation_worker
+      - run: cargo run --locked --features player --example player_local
+      - name: Test generated MP3, AAC and M4A files
+        run: cargo test --locked --all-features --test mp3_ffmpeg --test media_ffmpeg --test player -- --ignored
       - run: cargo build --locked
-      - name: Test representative MP3 encoder output
-        run: cargo test --locked --test mp3_ffmpeg -- --ignored
       - name: Test offline matching experiments
         env:
           SOUNDSKIP_BENCH_CLI: ${{ github.workspace }}/target/debug/soundskip
           SOUNDSKIP_BENCH_FFMPEG: '1'
         run: python3 -m unittest discover -s experiments -p 'test_*.py' -v
+
+  check:
+    if: always()
+    needs: [rust, cache-windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require all checks to pass
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: jq -e 'length > 0 and all(. == "success")' <<<"$RESULTS"
