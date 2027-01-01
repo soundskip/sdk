@@ -11,7 +11,21 @@ permissions:
 jobs:
   interoperability:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: soundskip
+          POSTGRES_PASSWORD: disposable-integration-only
+          POSTGRES_DB: soundskip_interop
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U soundskip -d soundskip_interop"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - name: Check out protocol main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,3 +69,11 @@ jobs:
           SOUNDSKIP_SERVER: ${{ github.workspace }}/soundskip-server
           SOUNDSKIP_PROTOCOL_FIXTURE: ${{ github.workspace }}/protocol/examples/demo.json
         run: cargo +stable test --locked --test interop -- --ignored --nocapture
+      - name: Check synthetic v1 community and mirror round trip
+        env:
+          SOUNDSKIP_TEST_DATABASE_URL: postgresql://soundskip:disposable-integration-only@127.0.0.1:5432/soundskip_interop?sslmode=disable
+          RUSTUP_TOOLCHAIN: stable
+        run: >-
+          python3 sdk/scripts/interoperability.py
+          --sdk sdk --server server --protocol protocol
+          --disposable-database
