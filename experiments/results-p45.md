@@ -32,7 +32,12 @@ and failed.
   reproduces an earlier failure that survived the first per-window check.
 - The median request took 79 ms, p95 231 ms. Peak worker RSS was 3,801,088
   bytes. The one-hour request took **30.767 s wall, 28.460 s CPU**, missing
-  the 30 s wall target while other checks ran. This is a host measurement.
+  the 30 s wall target while other checks ran. Three additional runs of
+  index 26 took 41.976, 46.370 and 46.261 s wall (median 46.261 s), with
+  29.400, 29.460 and 29.490 s worker CPU. All three missed the wall target.
+  The shared host was not isolated for timing. To repeat, add
+  `--start-index 26 --cases 1 --long-seconds 3600 --gate safety` to the
+  variants command and use a fresh report path each time.
 
 ### Alignment
 
