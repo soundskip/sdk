@@ -78,6 +78,17 @@ class MetricTests(unittest.TestCase):
         self.assertFalse(summary["checks"]["supportedKnownPositive"])
         self.assertGreater(summary["totalSponsorMissMs"], 0)
 
+    def test_partial_multibreak_hit_cannot_pass_control(self):
+        case = p45.make_case(p45.FAMILIES.index("multi-break"))
+        result = {"predicted": case.sponsor[:1]}
+        for engine in ("variants", "alignment"):
+            metric = p45.score(case, result, engine)
+            self.assertTrue(metric["safePositive"])
+            self.assertFalse(metric["supportedPositive"])
+        trimmed = [[a + 1000, b - 1000] for a, b in case.sponsor]
+        self.assertTrue(p45.score(case, {"predicted": trimmed}, "alignment")["supportedPositive"])
+        self.assertFalse(p45.score(case, {"predicted": trimmed}, "variants")["supportedPositive"])
+
     def test_editorial_island_reports_loss_and_missed_sponsor(self):
         case = p45.make_case(p45.FAMILIES.index("editorial-island"))
         start, end = case.sponsor[0][0], case.sponsor[-1][1]

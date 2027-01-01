@@ -166,13 +166,13 @@ fn variants(request: &Request) -> Result<Value, Failure> {
     let mut predicted = Vec::new();
     let mut evidence = Vec::new();
     for decision in verification.decisions {
-        if decision.level == variants::Level::StrongCandidate {
-            if let Some(candidate) = &decision.candidate {
-                predicted.push([
-                    candidate.interval.start_sample,
-                    candidate.interval.end_sample,
-                ]);
-            }
+        if decision.level == variants::Level::StrongCandidate
+            && let Some(candidate) = &decision.candidate
+        {
+            predicted.push([
+                candidate.interval.start_sample,
+                candidate.interval.end_sample,
+            ]);
         }
         evidence.push(
             json!({"breakId": decision.break_id, "level": format!("{:?}", decision.level),

@@ -30,8 +30,9 @@ python3 experiments/p45_simulation.py --engine variants \
 The six-case CI gate checks known original, known alternative, multiple breaks,
 complete adjacent ads, separately marked adjacent ads and gain. It requires all
 requested measurements, zero wrong candidates, zero editorial loss, unchanged
-sources/worker and at least 95% safe-positive recall in each requested supported
-control family. An always-abstaining control fails. This bounded CI gate does
+sources/worker and at least 95% supported-positive recall in each requested
+control family. Variants require full sponsor coverage; alignment requires at
+least 90% coverage of every truth sponsor interval, with zero editorial loss. An always-abstaining control fails. This bounded CI gate does
 not claim full-family coverage or that the broad replacement target passes.
 
 The full smoke profile requests one case from every family, including codec and
@@ -90,7 +91,9 @@ requests, finalizes only complete input and remains usable after invalid lines.
 Diagnostics omit local paths.
 
 For variants, `predicted` contains only `StrongCandidate` intervals. Review-only
-candidates and withholding reasons remain visible in evidence. Disagreement,
+candidates and withholding reasons remain visible in evidence. Raw per-reference
+acoustic editorial overlap is also reported, summed across references (duplicate
+proposals can therefore count the same sample more than once). Disagreement,
 single-source and duplicated-source votes must not produce strong candidates.
 For alignment, `predicted` contains acoustic interiors only; community votes are
 not evaluated. Each known alternative is searched explicitly. Different
@@ -105,9 +108,12 @@ ordered one-to-one boundary errors, unmatched intervals, status, reasons,
 evidence, work and logical PCM bytes. A wrong candidate overlaps any editorial
 sample. Alignment's inward-trimmed evidence can produce a safe positive while
 still missing sponsor samples; `fullSponsor` and `safePositive` remain separate.
-The known control gate requires at least 95% safe positives independently for
-known original, known alternative, multi-break, complete adjacent ads, gain and
-re-encoding. Full sponsor coverage is never implied by that gate.
+A supported positive requires full sponsor coverage for variants, or at least
+90% coverage of every truth interval for alignment, always with zero editorial
+loss. The known control gate requires at least 95% supported positives
+independently for known original, known alternative, multi-break, complete
+adjacent ads, gain and re-encoding. A hit on just one break cannot pass a
+multi-break control. Alignment's gate never implies full sponsor coverage.
 
 The full gate requires all families measured, every requested row measured,
 zero errors, zero editorial loss, zero wrong/forbidden candidates, the known
@@ -132,7 +138,8 @@ The phone proxy requires p95 request wall and worker CPU at most 2,000 ms and
 worker peak RSS at most 128 MiB. It is a fixed budget comparison on the measured
 host, not a phone measurement. Whole-episode memory, worst latency and long-case
 rows remain available even when p95 passes. Alignment work counts describe
-feature comparisons, not feature extraction or elapsed CPU.
+feature comparisons, not feature extraction or elapsed CPU. The work-limit
+family applies to alignment; variants has no caller-settable comparison budget.
 
 Each report records generator/library/worker source digests, binary digest,
 Python/codec versions, seed, command, per-case PCM hashes and source stability.

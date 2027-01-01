@@ -265,6 +265,12 @@ def score(case, result, engine):
     raw = [reference["interval"] for decision in decisions for reference in decision.get("references", [])
            if reference.get("interval") is not None] if isinstance(decisions, list) else []
     raw_loss = sum(benchmark.overlap(p, e) for p in raw for e in editorial)
+    sponsor_total = sum(b - a for a, b in case.sponsor)
+    full_sponsor = bool(hit) and hit == sponsor_total and loss == 0
+    all_intervals_covered = bool(case.sponsor) and all(
+        sum(benchmark.overlap(p, span) for p in predicted) / (span[1] - span[0]) >= .90
+        for span in case.sponsor)
+    supported_positive = full_sponsor if engine == "variants" else all_intervals_covered and loss == 0
     return {"rawReferenceCandidateCount": len(raw), "rawReferenceEditorialLossSamples": raw_loss,
             "reviewOnlyDecisions": sum(d.get("level") == "ReviewOnly" for d in decisions) if isinstance(decisions, list) else 0,
             "sponsorHitSamples": hit, "sponsorMissSamples": sum(b - a for a, b in case.sponsor) - hit,
@@ -272,7 +278,7 @@ def score(case, result, engine):
             "wrongCandidates": sum(any(benchmark.overlap(p, e) for e in editorial) for p in predicted),
             "unexpectedCandidate": bool(predicted) and (case.family in NO_CANDIDATE or
                                                        (engine == "variants" and case.family in NO_STRONG)),
-            "fullSponsor": bool(hit) and hit == sum(b - a for a, b in case.sponsor) and loss == 0,
+            "fullSponsor": full_sponsor, "supportedPositive": supported_positive,
             "safePositive": bool(hit) and loss == 0,
             "boundaryErrorsSamples": [[predicted[pi][0] - case.sponsor[ti][0],
                                        predicted[pi][1] - case.sponsor[ti][1]] for ti, pi in pairs],
@@ -289,12 +295,13 @@ def summarize(rows, engine, requested, rss_bytes):
                             **{key: sum(r.get(key, 0) for r in group) for key in
                                ("sponsorHitSamples", "sponsorMissSamples", "editorialLossSamples", "wrongCandidates")},
                             "safePositives": sum(r.get("safePositive", False) for r in group),
+                            "supportedPositives": sum(r.get("supportedPositive", False) for r in group),
                             "fullSponsor": sum(r.get("fullSponsor", False) for r in group),
                             "maxResolveMs": max((r["resolveMs"] for r in group if "resolveMs" in r), default=None),
                             "maxWorkerCpuMs": max((r["workerCpuMs"] for r in group if r.get("workerCpuMs") is not None), default=None),
                             "maxWork": max((r["work"] for r in group if "work" in r), default=None)}
     controls = {f: families[f]["requested"] > 0 and
-                   families[f]["safePositives"] / families[f]["requested"] >= 0.95 for f in CONTROL}
+                   families[f]["supportedPositives"] / families[f]["requested"] >= 0.95 for f in CONTROL}
     wall = [r["resolveMs"] for r in measured]
     cpu = [r["workerCpuMs"] for r in measured if r.get("workerCpuMs") is not None]
     checks = {"allRequestedMeasured": len(measured) == requested,
@@ -411,16 +418,19 @@ def main():
         parser.error("cases 1..100000, start-index >=0, long-seconds 15..86400 required")
     args.scratch.mkdir(parents=True, exist_ok=True)
     report = run(args)
-    args.output.write_text(json.dumps(report, indent=2) + "\n")
     summary = report["summary"]
-    print(json.dumps({"summary": summary, "priorOutcomesUntouched": PRIOR}))
     safety = all(summary["checks"][key] for key in ("zeroEditorialLoss", "zeroWrongCandidates", "allRequestedMeasured", "unchangedSourcesAndWorker"))
     passed = args.gate == "report" or (safety if args.gate in {"safety", "smoke"} else summary["passed"])
     if args.gate == "smoke":
         controls = [v for f, v in summary["byFamily"].items() if f in CONTROL and v["requested"]]
-        passed &= bool(controls) and all(v["safePositives"] / v["requested"] >= .95 for v in controls)
+        passed &= bool(controls) and all(v["supportedPositives"] / v["requested"] >= .95 for v in controls)
     if args.gate == "phone":
         passed &= summary["phoneBudgetProxy"]["passed"]
+    report.update(exitGate=args.gate, exitGatePassed=passed,
+                  fullGateResult="PASSED" if summary["passed"] else "FAILED")
+    args.output.write_text(json.dumps(report, indent=2) + "\n")
+    print(json.dumps({"summary": summary, "priorOutcomesUntouched": PRIOR,
+                      "exitGate": args.gate, "exitGatePassed": passed, "fullGateResult": report["fullGateResult"]}))
     return 0 if passed else 1
 
 
