@@ -4,6 +4,7 @@
 pub mod client;
 pub mod identity;
 pub mod mp3;
+pub mod stream;
 
 use std::{collections::HashMap, path::Path};
 
