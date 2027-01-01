@@ -169,6 +169,22 @@ Its one-hour case took **79.201 seconds**, failing the 30-second target.
 Median and p95 resolution times were 69 and 367 ms. The latency target
 has not been met consistently.
 
+After caching the 512 analysis-window coefficients, the one-hour case took
+**18.941 seconds** in a full rerun. Median and p95 resolution times were
+33.7 and 152 ms, with 489 MiB aggregate peak RSS. All 2,200 per-case records
+matched the preceding run exactly apart from timing, including scores and
+withholding reasons. The broad command still exited 1 on easy recall alone.
+These runs differed in machine load. For a shorter comparison on the same
+machine, run:
+
+```sh
+cargo test --release --locked --test acoustic seeded_noise_acoustic_benchmark -- --ignored --nocapture
+```
+
+On 120 seconds of seeded noise, the median across three paired runs fell from
+402 to 247 ms for fingerprint extraction. Scanning existing fingerprints took
+about 101 ms in both versions.
+
 All 700 matched interval pairs had zero start/end error. There were 1499
 unmatched truth intervals and zero unmatched predicted intervals. Sponsor hit
 was 716640 ms; sponsor miss was 1408164 ms. Abstentions therefore carry a large
