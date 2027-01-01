@@ -1,6 +1,6 @@
 # Synthetic cross-repository checks
 
-Run `scripts/interoperability.py` with explicit SDK, server, and protocol checkout paths. It builds the actual Rust and Go CLIs, uses protocol v1 vectors, and exercises invited contribution through a disposable PostgreSQL schema. Python 3 uses only its standard library. Requires Rust stable, Go 1.24+, PostgreSQL client tools, and Git. Local cluster mode also requires `initdb` and `pg_ctl` and must run as a non-root user.
+Run `scripts/interoperability.py` with explicit SDK, server, and protocol checkout paths. It builds the actual Rust and Go CLIs, uses protocol v1 vectors, and exercises invited contribution through a disposable PostgreSQL schema. Python 3 uses only its standard library. Requires Rust stable, a Go toolchain compatible with the server's `go.mod`, PostgreSQL client tools, and Git. Local cluster mode also requires `initdb` and `pg_ctl` and must run as a non-root user.
 
 ```sh
 python3 scripts/interoperability.py \
