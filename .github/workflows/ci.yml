@@ -72,6 +72,11 @@ jobs:
           python3 experiments/simulation.py --profile smoke --ffmpeg --check-known-inside \
             --worker './target/release/examples/simulation_worker --engine acoustic' \
             --output target/simulation.json
+      - name: Verify work limits and codec fixture lengths
+        env:
+          SOUNDSKIP_P45_WORKER: ${{ github.workspace }}/target/release/examples/p45_worker
+          SOUNDSKIP_P45_FFMPEG: '1'
+        run: python3 -m unittest discover -s experiments -p 'test_p45*.py' -v
       - name: Check known variants, alignment and brief editorial changes
         run: |
           mkdir -p target/p45-scratch
