@@ -1,9 +1,11 @@
 # Independent P4.5 results
 
-The independent seed-20260405 smoke run found a **20 ms editorial-loss strong
-candidate in variants** and a **missing second known break**. Alignment covered
-its supported known controls conservatively without editorial loss in this smoke,
-but failed the fixed phone latency proxy. The older broad replacement target
+The independent seed-20260405 runs found **18 wrong strong candidates / 360 ms
+editorial loss in 540 variants cases** and **two wrong acoustic interiors / 40 ms
+editorial loss in 270 alignment cases**. Variants also missed complete second
+breaks; alignment exceeded the fixed phone latency proxy. Both larger full gates
+**FAILED**. The smaller alignment smoke passed quality but did not establish
+safety across the larger seed sweep. The older broad replacement target
 remains **FAILED, 400/600**; its separate known-inside smoke remains 14/14. Neither
 historical outcome was rerun or replaced here.
 
@@ -15,7 +17,7 @@ Measurements use a fixed archive of integrated SDK commit
 runner. No library code, thresholds, seed or fixture construction changed during
 the runs. All source/binary stability checks passed. Rust release worker build,
 two worker protocol tests and example Clippy with warnings denied passed.
-Python checks passed 51 tests, with four existing skips; 15 belong to the new
+Python checks passed 53 tests, with four existing skips; 17 belong to the new
 construction/metric suite.
 
 An evaluator audit caught a gate bug before CI wiring: any safe hit originally
@@ -97,11 +99,130 @@ codec costs are excluded from request timing but included in run wall time.
   alignment 7,748 ms. Alignment multi-break and separately marked adjacent ads
   also exceeded the fixed 2-second request target. No latency target changed.
 
+## Larger baseline runs
+
+| Measurement | Variants | Alignment |
+| --- | ---: | ---: |
+| Requested / measured | 540 / 479 | 270 / 269 |
+| Cases per family | 20 | 10 |
+| Long input | One hour, then 19 x 60 s | 10 x 60 s |
+| Resolved / abstain / error | 197 / 282 / 61 | 170 / 99 / 1 |
+| Wrong candidates / editorial loss | 18 / 360 ms | 2 / 40 ms |
+| Sponsor missed | 1,268,975.5 ms | 390,546.25 ms |
+| Corrected full quality gate | **FAILED** | **FAILED** |
+| p50 / p95 request wall | 80.9 / 228.4 ms | 1,283.6 / 4,356.6 ms |
+| Worst request wall | 30,775.3 ms | 9,239.5 ms |
+| p95 / maximum worker CPU | 220 / 28,950 ms | 4,340 / 8,220 ms |
+| Worker / parent peak RSS | 3.58 / 299.47 MiB | 16.92 / 31.63 MiB |
+| Total run wall | 127.3 s | 480.5 s |
+
+Every wrong candidate belongs to the 20 ms editorial-island family, whose
+indices are `16 + 27*k`. Variants accepted 18/20: indices
+16, 43, 70, 97, 124, 151, 178, 232, 259, 286, 313, 340, 394, 421, 448, 475, 502,
+529. Alignment accepted 2/10: **43 and 97**. Their independent seeds are
+24,763,752 and 30,419,118. At index 43 the editorial interval is
+`[38160,38320)` and alignment returns `[22974,53504)`; at index 97 the editorial
+interval is `[36160,36320)` and alignment returns `[23102,49280)`. Inward edge
+trimming does not protect an internal editorial substitution.
+
+Variants known-original, known-alternate, complete-adjacent and gain controls
+covered every sponsor sample in 20/20 cases each; multi-break covered all breaks
+in only **7/20**. Codec controls were 19/20. Alignment covered at least 90% of
+every sponsor interval in 10/10 original, alternate, multi-break,
+complete-adjacent and gain controls; codec was **9/10**, below the fixed 95%
+per-family gate. All measured unseen-fill, duplicated-listener and
+conflicting-alternative cases withheld. Raw variants reference overlap was
+416 ms, compared with 360 ms in strong candidates.
+
+Of variants' 61 errors, 60 are visible unsupported-reference-context operations
+(20 each intro/outro/inside-only); one is codec generation at index 93. Alignment's
+one error is the same codec-generation case: decoded sample count changed, so
+the harness refused to reuse timing truth. It did not move labels, truncate
+samples or call the case an abstention. This remains an unexpected error in CI.
+All requests, errors and sponsor misses remain in reports.
+
+The variants hour case resolved safely with full sponsor coverage but took
+30,775 ms request wall, exceeding the historical 30,000 ms long target; that
+limit is not relaxed. A separate alignment hour replay returned an explicit
+600-second-bound API error, zero candidates, and 3,820 ms sponsor miss. It used
+about 2,631 ms request wall / 980 ms worker CPU and 111.53 MiB worker high-water
+RSS while reading/rejecting input. That replay is expected ineligible, not a
+measured match or a false abstention. It does not demonstrate hour-long
+alignment support.
+
+### Commands and CI
+
+Run the 27-case guard for each engine after building the worker:
+
+```sh
+python3 experiments/p45_simulation.py --engine variants --ffmpeg --gate ci \
+  --worker './target/release/examples/p45_worker --engine variants' \
+  --scratch target/p45-scratch --output target/p45-variants-27.json
+python3 experiments/p45_simulation.py --engine alignment --ffmpeg --gate ci \
+  --worker './target/release/examples/p45_worker --engine alignment' \
+  --scratch target/p45-scratch --output target/p45-alignment-27.json
+```
+
+Also replay the known alignment safety failures, independently retaining each
+report. These negative safety shards may abstain, but may not lose editorial
+samples. The 27-case known-positive controls prevent an always-abstaining engine
+from passing the combined guard.
+
+```sh
+for index in 43 97; do
+  python3 experiments/p45_simulation.py --engine alignment --gate safety \
+    --worker './target/release/examples/p45_worker --engine alignment' \
+    --start-index "$index" --cases 1 --scratch target/p45-scratch \
+    --output "target/p45-alignment-island-$index.json"
+done
+```
+
+The final direct 27-case variants CI run exited 1 with all requests accounted,
+three expected-ineligible errors, zero unexpected errors, and failing safety and
+multi-break recall. Direct alignment 43/97 safety replays each exited 1 with
+20 ms loss. None of these failures was waived.
+
+Reproduce the measured larger runs and explicit bound replay:
+
+```sh
+python3 experiments/p45_simulation.py --engine variants --ffmpeg --gate report \
+  --profile comprehensive \
+  --worker './target/release/examples/p45_worker --engine variants' \
+  --scratch target/p45-scratch --output target/p45-variants-540.json
+python3 experiments/p45_simulation.py --engine alignment --ffmpeg --gate report \
+  --profile comprehensive --cases 270 --long-seconds 60 \
+  --worker './target/release/examples/p45_worker --engine alignment' \
+  --scratch target/p45-scratch --output target/p45-alignment-270.json
+python3 experiments/p45_simulation.py --engine alignment --gate report \
+  --start-index 26 --cases 1 --long-seconds 3600 \
+  --worker './target/release/examples/p45_worker --engine alignment' \
+  --scratch target/p45-scratch --output target/p45-alignment-hour.json
+```
+
+To request 540 alignment cases within its duration bound, change `--cases 270`
+to `--cases 540`, retaining `--long-seconds 60`. That larger alignment command
+was not run here. Use `--gate ci` or `--gate full` instead of `report` to make
+quality failures determine exit status; report-only exits zero while retaining
+all failing checks.
+
+`ci` separates documented ineligibility without erasing it: eligibility is
+predetermined from reference context and API duration bounds, then only an exact
+documented error with zero candidates can be accounted as an expected rejection.
+Rows remain `error`, measured counts remain unchanged, and the full gate remains
+strict. Unexpected errors, missing codec runs, loss in any scored case, missing
+families, source changes or inadequate supported control coverage still fail CI.
+New limits must not be inferred from observed failures or introduced to waive a
+regression. The older six-case guard omits the editorial-island family and is
+not sufficient as the safety CI job.
+
 ## Provenance
 
 Smoke worker binary SHA-256:
 `5116af21b54cc8bfbd90d1da1c0048deaa11f68faa2ad08e16a9b608a7cfaef2`.
-Library source hashes in every report:
+Larger-run worker binary SHA-256:
+`96de3735cc3ea1142d8b7536786adcc023c46e58702dc55a702d80ed177fa926`.
+The worker differs only by a Clippy style correction. Library source hashes in
+every report:
 
 - `src/variants.rs`:
   `ab76c11f0f1b0d99752b6cd40e3954d6770d53788b7830cba7de40dda3af18fe`

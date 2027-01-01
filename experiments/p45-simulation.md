@@ -23,17 +23,32 @@ python3 -m unittest discover -s experiments -p 'test_p45_simulation.py'
 mkdir -p target/p45-scratch
 python3 experiments/p45_simulation.py --engine variants \
   --worker './target/release/examples/p45_worker --engine variants' \
-  --cases 6 --gate smoke --scratch target/p45-scratch \
+  --ffmpeg --gate ci --scratch target/p45-scratch \
   --output target/p45-variants-ci.json
 ```
 
-The six-case CI gate checks known original, known alternative, multiple breaks,
-complete adjacent ads, separately marked adjacent ads and gain. It requires all
-requested measurements, zero wrong candidates, zero editorial loss, unchanged
-sources/worker and at least 95% supported-positive recall in each requested
-control family. Variants require full sponsor coverage; alignment requires at
-least 90% coverage of every truth sponsor interval, with zero editorial loss. An always-abstaining control fails. This bounded CI gate does
-not claim full-family coverage or that the broad replacement target passes.
+The CI gate scores all 27 families, including the 20 ms editorial island. It
+requires all requests accounted, every family represented, zero wrong candidates,
+zero editorial loss, unchanged sources/worker and at least 95% supported-positive
+recall independently per known control family. Variants require full sponsor
+coverage; alignment requires at least 90% coverage of every truth sponsor
+interval, with zero editorial loss. An always-abstaining control fails. This
+constructed gate does not claim that the older broad replacement target passes.
+It is RED on the measured baseline; see [results-p45.md](results-p45.md).
+
+Documented unsupported reference-context/duration operations remain visible error
+rows. Eligibility is determined before matching from the input and public API
+limits. Only the exact documented error and zero candidates can count as an
+expected rejection in CI. Error and measured counts are never relabeled. Unknown
+errors, codec generation failures, missing measurements and safety losses still
+fail; the strict full gate also remains unchanged. Do not infer new unsupported
+categories from a failing result.
+
+For alignment CI, also replay indices 43 and 97 with `--cases 1 --gate safety`
+and separate output reports. These known 20 ms island failures occur outside
+the first 27 cases. Run both shards even when the main gate fails. The older
+six-case `--gate smoke` subset omits editorial islands and is insufficient as
+a safety CI job.
 
 The full smoke profile requests one case from every family, including codec and
 60-second long input. Run each engine explicitly; there is no fallback:
@@ -120,7 +135,8 @@ zero errors, zero editorial loss, zero wrong/forbidden candidates, the known
 control recall gate and unchanged source/worker digests. Unsupported edge inputs
 and library bounds remain visible errors and can make that gate fail. The
 `safety` gate checks only measured-row safety/source stability; `smoke` adds the
-requested known controls; `report` saves failures but exits successfully. The
+requested known controls; `ci` scores every family and permits only the explicit
+expected API rejections described above; `report` saves failures but exits successfully. The
 `phone` gate requires the full gate plus the budget checks below. Reports always
 retain all checks regardless of exit policy.
 

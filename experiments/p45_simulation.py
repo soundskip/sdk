@@ -285,6 +285,29 @@ def score(case, result, engine):
             "unmatchedTruth": len(case.sponsor) - len(pairs), "unmatchedPredicted": len(predicted) - len(pairs)}
 
 
+def expected_ineligibility(case, engine):
+    if engine == "variants" and any(r.start < 16000 or len(r.samples) - r.end < 16000
+                                    for refs in case.references for r in refs):
+        return "missing-required-reference-context"
+    if engine == "alignment" and (len(case.local) > 600 * RATE or
+            any(len(r.samples) > 600 * RATE for refs in case.references for r in refs)):
+        return "recording-exceeds-600-second-bound"
+    return None
+
+
+def expected_rejection(row):
+    allowed = {
+        "missing-required-reference-context": {
+            "invalid local acoustic data: invalid mark or insufficient preceding context",
+            "invalid local acoustic data: insufficient source context"},
+        "recording-exceeds-600-second-bound": {
+            "invalid alignment input: invalid reference length or boundaries",
+            "invalid alignment input: local audio exceeds 600 seconds"},
+    }
+    return (row["status"] == "error" and not row.get("predicted") and
+            row.get("reason") in allowed.get(row.get("expectedIneligibleReason"), set()))
+
+
 def summarize(rows, engine, requested, rss_bytes):
     measured = [r for r in rows if r["status"] not in {"error", "not-run"}]
     families = {}
@@ -309,11 +332,20 @@ def summarize(rows, engine, requested, rss_bytes):
               "zeroEditorialLoss": not any(r.get("editorialLossSamples", 0) for r in rows),
               "zeroWrongCandidates": not any(r.get("wrongCandidates", 0) or r.get("unexpectedCandidate", False) for r in rows),
               "supportedKnownPositive": all(controls.values())}
+    accounted = [r for r in rows if (r["status"] in {"resolved", "abstain"} and
+                                    not r.get("expectedIneligibleReason")) or expected_rejection(r)]
+    ci_checks = {"allRequestedAccounted": len(accounted) == requested,
+                 "allFamiliesAccounted": all(families[f]["requested"] > 0 for f in FAMILIES),
+                 **{key: checks[key] for key in ("zeroEditorialLoss", "zeroWrongCandidates", "supportedKnownPositive")}}
     phone = {"p95WallUnder2000ms": bool(wall) and simulation.percentile(wall, .95) <= 2000,
              "p95CpuUnder2000ms": bool(cpu) and simulation.percentile(cpu, .95) <= 2000,
              "workerRssUnder128MiB": rss_bytes is not None and rss_bytes <= 128 * 1024 * 1024}
     return {"engine": engine, "requested": requested, "measured": len(measured), "byFamily": families,
             "checks": checks, "supportedKnownByFamily": controls, "passed": all(checks.values()),
+            "ciChecks": ci_checks, "ciPassed": all(ci_checks.values()),
+            "errorCount": sum(r["status"] == "error" for r in rows),
+            "expectedIneligibleErrors": sum(expected_rejection(r) for r in rows),
+            "unexpectedErrors": sum(r["status"] == "error" and not expected_rejection(r) for r in rows),
             "phoneBudgetProxy": {"checks": phone, "passed": all(phone.values()), "actualPhoneMeasurement": False},
             "p50ResolveMs": simulation.percentile(wall, .5), "p95ResolveMs": simulation.percentile(wall, .95),
             "maxResolveMs": max(wall, default=None), "p50WorkerCpuMs": simulation.percentile(cpu, .5),
@@ -350,6 +382,7 @@ def run(args):
                 case = None
                 try:
                     case = make_case(index, args.seed, args.long_seconds if index == FAMILIES.index("long") else min(args.long_seconds, 60))
+                    row["expectedIneligibleReason"] = expected_ineligibility(case, args.engine)
                     if family == "reencode" and not args.ffmpeg:
                         row.update(status="not-run", reason="codec measurement requires --ffmpeg",
                                    **score(case, {"predicted": []}, args.engine))
@@ -376,6 +409,7 @@ def run(args):
                     if case is not None:
                         row.update(score(case, {"predicted": []}, args.engine))
                 row.setdefault("generationMs", (time.perf_counter() - generation) * 1000)
+                row["expectedRejection"] = expected_rejection(row)
                 rows.append(row)
         finally:
             if worker:
@@ -386,6 +420,8 @@ def run(args):
         unchanged &= binary_hash == hashlib.sha256(Path(worker_path).read_bytes()).hexdigest()
     summary["checks"]["unchangedSourcesAndWorker"] = unchanged
     summary["passed"] = all(summary["checks"].values())
+    summary["ciChecks"]["unchangedSourcesAndWorker"] = unchanged
+    summary["ciPassed"] = all(summary["ciChecks"].values())
     return {"schemaVersion": 45, "simulationOnly": True, "priorOutcomesUntouched": PRIOR,
             "seed": args.seed, "startIndex": args.start_index, "cases": args.cases, "longSeconds": args.long_seconds,
             "worker": args.worker or "abstain-control", "workerSha256": binary_hash,
@@ -410,7 +446,7 @@ def main():
     parser.add_argument("--scratch", type=Path, required=True)
     parser.add_argument("--ffmpeg", action="store_true")
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--gate", choices=("report", "safety", "smoke", "full", "phone"), default="full")
+    parser.add_argument("--gate", choices=("report", "safety", "smoke", "ci", "full", "phone"), default="full")
     args = parser.parse_args()
     args.cases = args.cases if args.cases is not None else len(FAMILIES) * (1 if args.profile == "smoke" else 20)
     args.long_seconds = args.long_seconds if args.long_seconds is not None else (60 if args.profile == "smoke" else 3600)
@@ -424,6 +460,8 @@ def main():
     if args.gate == "smoke":
         controls = [v for f, v in summary["byFamily"].items() if f in CONTROL and v["requested"]]
         passed &= bool(controls) and all(v["supportedPositives"] / v["requested"] >= .95 for v in controls)
+    if args.gate == "ci":
+        passed = summary["ciPassed"]
     if args.gate == "phone":
         passed &= summary["phoneBudgetProxy"]["passed"]
     report.update(exitGate=args.gate, exitGatePassed=passed,

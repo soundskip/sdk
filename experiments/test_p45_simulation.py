@@ -135,6 +135,35 @@ class MetricTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 p45.codec_roundtrip(self.case.local, Path(root), "test", "64k")
 
+    def test_expected_ineligible_errors_stay_errors_and_are_separate(self):
+        case = p45.make_case(p45.FAMILIES.index("intro"))
+        reason = p45.expected_ineligibility(case, "variants")
+        self.assertEqual(reason, "missing-required-reference-context")
+        self.assertIsNone(p45.expected_ineligibility(case, "alignment"))
+        row = {"family": "intro", "status": "error", "predicted": [],
+               "expectedIneligibleReason": reason,
+               "reason": "invalid local acoustic data: invalid mark or insufficient preceding context"}
+        summary = p45.summarize([row], "variants", 1, 1)
+        self.assertEqual(summary["errorCount"], 1)
+        self.assertEqual(summary["expectedIneligibleErrors"], 1)
+        self.assertEqual(summary["measured"], 0)
+        self.assertFalse(summary["passed"])
+        self.assertTrue(summary["ciChecks"]["allRequestedAccounted"])
+        row["reason"] = "unrelated decoder failure"
+        self.assertFalse(p45.expected_rejection(row))
+        self.assertEqual(p45.summarize([row], "variants", 1, 1)["unexpectedErrors"], 1)
+        row.update(status="resolved", reason="", predicted=case.sponsor, resolveMs=1)
+        self.assertFalse(p45.summarize([row], "variants", 1, 1)["ciChecks"]["allRequestedAccounted"])
+
+    def test_ci_safety_includes_small_editorial_edits(self):
+        case = p45.make_case(p45.FAMILIES.index("small-editorial-island"))
+        prediction = [[case.sponsor[0][0], case.sponsor[-1][1]]]
+        row = {"family": case.family, "status": "resolved", "resolveMs": 1,
+               **p45.score(case, {"predicted": prediction}, "variants")}
+        summary = p45.summarize([row], "variants", 1, 1)
+        self.assertFalse(summary["ciChecks"]["zeroEditorialLoss"])
+        self.assertFalse(summary["ciPassed"])
+
     def test_prior_failed_target_is_immutable_visible_data(self):
         self.assertEqual(p45.PRIOR["broadGateResult"], "FAILED")
         self.assertEqual((p45.PRIOR["broadEasyResolved"], p45.PRIOR["broadEasyRequested"]), (400, 600))
