@@ -5,6 +5,7 @@
 //! Enable the `player` feature for file decoding, progress and metadata lookup.
 
 pub mod acoustic;
+pub mod alignment;
 pub mod cache;
 #[cfg(feature = "client")]
 pub mod client;
