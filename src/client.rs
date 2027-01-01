@@ -253,13 +253,15 @@ pub struct RequestContext<'a> {
 
 impl RequestContext<'_> {
     pub fn checkpoint(&mut self, event: Progress) -> Result<(), TransportError> {
-        if self
-            .cancellation
-            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+        let cancelled = || {
+            self.cancellation
+                .is_some_and(|flag| flag.load(Ordering::Relaxed))
+        };
+        if cancelled()
             || self
                 .progress
                 .as_mut()
-                .is_some_and(|callback| callback(event).is_break())
+                .is_some_and(|callback| callback(event).is_break() || cancelled())
         {
             return Err(TransportError::Cancelled);
         }

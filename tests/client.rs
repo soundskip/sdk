@@ -561,6 +561,28 @@ fn write_response_validation_is_strict() {
 }
 
 #[test]
+fn cancellation_at_completion_prevents_return_and_caching() {
+    let mut client = client(vec![found(), found()]).with_cache(cache());
+    let cancelled = AtomicBool::new(false);
+    let mut callback = |event| {
+        if event == Progress::Complete {
+            cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        ControlFlow::Continue(())
+    };
+    let mut context = RequestContext {
+        cancellation: Some(&cancelled),
+        progress: Some(&mut callback),
+    };
+    assert!(matches!(
+        client.lookup_with(&key(), CacheMode::Fresh, &mut context),
+        Err(Error::Transport(TransportError::Cancelled))
+    ));
+    client.lookup_cached(&key()).unwrap();
+    assert_eq!(client.into_transport().sent.len(), 2);
+}
+
+#[test]
 fn cancellation_and_progress_work_for_custom_transports_and_cache_hits() {
     let cancelled = AtomicBool::new(true);
     let mut context = RequestContext {
