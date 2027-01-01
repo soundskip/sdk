@@ -42,18 +42,28 @@ impl Feature {
     }
 
     fn similarity(&self, other: &Self) -> f64 {
-        let dot: f64 = self
-            .bands
-            .iter()
-            .zip(other.bands)
-            .map(|(&a, b)| f64::from(a) * f64::from(b))
-            .sum();
-        let a: f64 = self.bands.iter().map(|&x| f64::from(x).powi(2)).sum();
-        let b: f64 = other.bands.iter().map(|&x| f64::from(x).powi(2)).sum();
-        if a == 0.0 || b == 0.0 {
+        // Sixteen i8 products sum to at most 262144, exactly in i32 and f64.
+        let (mut dot, mut a, mut b) = (0_i32, 0_i32, 0_i32);
+        for (&x, y) in self.bands.iter().zip(other.bands) {
+            let (x, y) = (i32::from(x), i32::from(y));
+            dot += x * y;
+            a += x * x;
+            b += y * y;
+        }
+        if a == 0 || b == 0 {
             -1.0
         } else {
-            dot / (a * b).sqrt()
+            let dot = if dot == 0 {
+                // Disjoint negative bands can produce a negative-zero float sum.
+                self.bands
+                    .iter()
+                    .zip(other.bands)
+                    .map(|(&x, y)| f64::from(x) * f64::from(y))
+                    .sum()
+            } else {
+                f64::from(dot)
+            };
+            dot / (f64::from(a) * f64::from(b)).sqrt()
         }
     }
 }
@@ -1239,5 +1249,66 @@ mod tests {
         }
         assert!(search.saturated);
         assert!(!search.finish(Policy::default()).unique);
+    }
+
+    #[test]
+    fn integer_similarity_preserves_float_bits() {
+        fn original(a: &Feature, b: &Feature) -> f64 {
+            let dot: f64 = a
+                .bands
+                .iter()
+                .zip(b.bands)
+                .map(|(&a, b)| f64::from(a) * f64::from(b))
+                .sum();
+            let a: f64 = a.bands.iter().map(|&x| f64::from(x).powi(2)).sum();
+            let b: f64 = b.bands.iter().map(|&x| f64::from(x).powi(2)).sum();
+            if a == 0.0 || b == 0.0 {
+                -1.0
+            } else {
+                dot / (a * b).sqrt()
+            }
+        }
+
+        let check = |a: [i8; BANDS], b: [i8; BANDS]| {
+            let a = Feature { bands: a };
+            let b = Feature { bands: b };
+            assert_eq!(
+                a.similarity(&b).to_bits(),
+                original(&a, &b).to_bits(),
+                "a={:?}, b={:?}",
+                a.bands,
+                b.bands
+            );
+        };
+        for a in i8::MIN..=i8::MAX {
+            for b in i8::MIN..=i8::MAX {
+                check([a; BANDS], [b; BANDS]);
+            }
+        }
+        for mask in 1_u32..(1 << BANDS) - 1 {
+            let a = std::array::from_fn(|i| if mask & (1 << i) != 0 { -1 } else { 0 });
+            let b = std::array::from_fn(|i| if mask & (1 << i) == 0 { -1 } else { 0 });
+            check(a, b);
+            check(a, b.map(|v| -v));
+            check(a.map(|v| -v), b);
+        }
+        check([0; BANDS], [0; BANDS]);
+        check([i8::MIN; BANDS], [i8::MIN; BANDS]);
+        check([i8::MAX; BANDS], [i8::MIN; BANDS]);
+        let mut state = 0x61d5_b7a9_32c4_e801_u64;
+        for _ in 0..100_000 {
+            let mut next = || {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state as i8
+            };
+            let a = std::array::from_fn(|_| next());
+            let b = std::array::from_fn(|_| next());
+            check(a, b);
+            check(a, [0; BANDS]);
+            check([0; BANDS], b);
+            check(a, a);
+        }
     }
 }
