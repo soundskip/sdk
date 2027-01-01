@@ -49,6 +49,35 @@ was 5,459,184 samples with 3,306,078 missed. The other five known controls
 reached 10/10 each. The phone proxy also failed (p95 7,344 ms wall, 4,450 ms
 CPU). Alignment rejects recordings longer than ten minutes.
 
+[Stopping at an exact correlation maximum](../docs/alignment.md#exact-maximum-refinement-replay)
+saved comparison work without increasing the 20-million limit. Rerunning
+the same 270 cases after that change gave **168 resolutions, 102 abstentions,
+zero errors, zero wrong intervals and zero editorial loss**. Both quality
+gates passed. All six controls reached 10/10, including multiple breaks.
+The two previously exhausted cases (137 and 164) now resolved. Fast playback
+and drift still missed one case each. Alignment covered 5,585,080 sponsor
+samples and missed 3,180,182. Its shorter proposed intervals are intentional:
+the test requires at least 90% coverage of each sponsor interval, not the
+complete coverage required of variants.
+
+The phone proxy still failed (p95 4,359 ms wall, 4,340 ms CPU; peak worker
+RSS 21,430,272 bytes). This is an offline experiment. The 60-second control
+does not test performance on a one-hour recording.
+
+Reproduce the two corrected cohorts with the release worker:
+
+```sh
+cargo build --locked --release --example p45_worker
+mkdir -p target/p45-scratch
+python3 experiments/p45_simulation.py --engine variants --profile comprehensive \
+  --ffmpeg --gate ci --worker './target/release/examples/p45_worker --engine variants' \
+  --scratch target/p45-scratch --output target/variants.json
+python3 experiments/p45_simulation.py --engine alignment --profile comprehensive \
+  --cases 270 --long-seconds 60 --ffmpeg --gate ci \
+  --worker './target/release/examples/p45_worker --engine alignment' \
+  --scratch target/p45-scratch --output target/alignment.json
+```
+
 ## Historical baseline
 
 The independent seed-20260405 runs found **18 wrong strong candidates / 360 ms

@@ -204,8 +204,9 @@ small-editorial-island indices 43/97, and the existing speed-fast/drift misses a
 including abstention on the existing negative controls and the two transformation
 misses. The work-limit control still exhausts exactly ten comparisons and returns
 no interval. Source/binary stability and unchanged quality checks pass for this
-selected set; the complete 270-case gate was not rerun, and its historical misses
-and codec-generation failure above remain recorded.
+selected set. The [subsequent 270-case replay](../experiments/results-p45.md#alignment)
+passed both quality gates. The historical misses and codec-generation failure
+above remain recorded.
 
 On the contended host, multi-break worker CPU remains 3.94 to 4.49 seconds and
 request wall time 5.52 to 9.75 seconds. Across the selected 40 cases, p95 request
