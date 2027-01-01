@@ -59,6 +59,19 @@ Run `cargo test --locked --test variants -- --nocapture` for the seeded nonmusic
 
 The focused matrix measures known sponsor coverage and editorial loss separately: two known positives cover 64,000/64,000 sponsor samples, while three negative controls produce zero wrong candidates and zero editorial-loss samples. These deterministic controls do not estimate real-world accuracy. The separate acoustic simulation's known-inside regression and broad replacement-recall gates answer different questions; this module does not change either gate.
 
+### Retained edge diagnostic
+
+The 10 ms residual failure has a separate reproducible diagnostic, with exact PCM hashes checked by `experiments/test_variant_edge_probe.py`:
+
+```sh
+python3 -m unittest discover -s experiments -p 'test_variant_edge_probe.py'
+python3 experiments/variant_edge_probe.py \
+  --worker './target/release/examples/p45_worker --engine variants' \
+  --scratch target/p45-scratch --output target/variant-edge-probe.json
+```
+
+The probe exits 1 while any candidate or raw reference interval survives, including review-only candidates. Its retained substitution is `[55600,55680)` within mark `[21440,55680)`. The last full inside window covers the substitution; two additional complete guard windows center on it. This failure is within supported analysis, not an unsupported endpoint or missing-context blind spot. Independent outside context remains unchanged, so stronger outside-context agreement alone cannot resolve it. The JSON preserves the candidate, editorial-loss samples and window geometry rather than treating the failure as a passing safety test.
+
 ## Protocol options
 
 Keep profiles local under a separate experimental SDK API. Publishing acoustic documents or source-linked labels in v1 would change its contract and privacy properties. A future versioned extension could advertise an algorithm-specific profile, decoded sample clock, complete-variant scope, bounded evidence and explicit trust provenance. Review privacy, withdrawal semantics and independent-label policy before standardizing it. No protocol or server changes are required for this local API.
