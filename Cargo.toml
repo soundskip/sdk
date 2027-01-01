@@ -10,6 +10,7 @@ default = []
 client = ["dep:url"]
 http = ["client", "dep:ureq", "dep:rustls", "dep:log"]
 media = ["dep:symphonia"]
+player = ["client", "media"]
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }

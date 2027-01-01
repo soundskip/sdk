@@ -3,10 +3,12 @@
 pub mod acoustic;
 #[cfg(feature = "client")]
 pub mod client;
+pub mod identity;
 #[cfg(feature = "media")]
 pub mod media;
-pub mod identity;
 pub mod mp3;
+#[cfg(feature = "player")]
+pub mod player;
 pub mod stream;
 
 use std::{collections::HashMap, path::Path};
