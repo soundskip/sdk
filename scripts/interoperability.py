@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise public protocol vectors and private synthetic CLI publication end to end."""
+"""Exercise protocol vectors, native Rust playback, and private synthetic publication."""
 
 import argparse
 import contextlib
@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import select
 import signal
 import socket
 import struct
@@ -17,6 +18,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import wave
 
 
 class Failure(Exception):
@@ -116,6 +118,52 @@ class Harness:
                 pass
             time.sleep(0.1)
         raise Failure(f"HTTP service did not reach status {status}")
+
+
+class NativeClient:
+    def __init__(self, h, binary, origin):
+        self.process = subprocess.Popen(
+            [str(binary), origin], env=h.env, stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0,
+        )
+        h.stack.callback(self.process.stdin.close)
+        h.stack.callback(self.process.stdout.close)
+        h.stack.callback(h.stop, self.process)
+
+    def command(self, action, **values):
+        label = "native " + action
+        raw = json.dumps({"action": action, **values}).encode() + b"\n"
+        check(len(raw) <= 4096, label + ": command exceeded bound")
+        check(self.process.poll() is None, label + ": driver exited")
+        try:
+            self.process.stdin.write(raw)
+            self.process.stdin.flush()
+        except (BrokenPipeError, OSError):
+            raise Failure(label + ": driver closed input") from None
+        response = bytearray()
+        deadline = time.monotonic() + 15
+        while True:
+            remaining = deadline - time.monotonic()
+            check(remaining > 0, label + ": response timed out")
+            ready, _, _ = select.select([self.process.stdout], [], [], remaining)
+            check(ready, label + ": response timed out")
+            data = os.read(self.process.stdout.fileno(), 8192)
+            check(data, label + ": driver closed output")
+            response.extend(data)
+            check(len(response) <= 1 << 20, label + ": response exceeded bound")
+            if response.endswith(b"\n"):
+                try:
+                    return json.loads(response)
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    raise Failure(label + ": invalid JSON output") from None
+
+    def finish(self):
+        self.process.stdin.close()
+        try:
+            status = self.process.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            raise Failure("native driver: exit timed out") from None
+        check(status == 0, "native driver: abnormal exit")
 
 
 def loopback():
@@ -257,7 +305,27 @@ def mp3_vectors(h, protocol, rust):
     return key, reference, annotations, cases
 
 
-def roundtrip(h, protocol, rust, ctl, community, sync, dsn, key, reference, annotations, cases):
+def pcm_fixture(h, rust):
+    key = h.json([rust, "identity", "--kind", "guid", "--podcast", "synthetic-interop",
+                  "--guid", "native-pcm"])["episodeKey"]
+    state = 123
+    samples = bytearray()
+    for _ in range(12 * 8000):
+        state = (1664525 * state + 1013904223) & 0xffffffff
+        samples.extend(struct.pack("<h", (state >> 16) - 32768))
+    paths = []
+    for name, data in [("native.wav", samples), ("repeated.wav", samples * 2)]:
+        path = h.root / name
+        with wave.open(str(path), "wb") as output:
+            output.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+            output.writeframes(data)
+        paths.append(path)
+    document = h.json([rust, "mark", paths[0], "--episode", key, "--version", "1",
+                       "--start-ms", "4000", "--end-ms", "8000"])
+    return key, *paths, document
+
+
+def roundtrip(h, protocol, rust, native, ctl, community, sync, dsn, key, reference, annotations, cases):
     db_env = {"SOUNDSKIP_DATABASE_URL": dsn}
     h.run([community, "-admin", "migrate"], env=db_env, label="community migrate")
     admin = h.json([community, "-admin", "bootstrap"], env=db_env, label="community bootstrap")
@@ -272,6 +340,11 @@ def roundtrip(h, protocol, rust, ctl, community, sync, dsn, key, reference, anno
         return process
 
     writer = start_writer(404)
+    native_origin = NativeClient(h, native, origin)
+    missing_file = str(h.root / "must-not-be-opened")
+    check(native_origin.command("lookup", key=key) == {"document": None}, "native initial lookup was not 404")
+    check(native_origin.command("find", key=key, audio=missing_file) is None,
+          "native initial 404 tried local resolution")
 
     def client(command, *args, credential=None, invite=None):
         env = {}
@@ -338,6 +411,60 @@ def roundtrip(h, protocol, rust, ctl, community, sync, dsn, key, reference, anno
     check(json.loads(accepted) == json.loads(annotations.read_bytes()), "published document changed")
     check(client("retrieve", "--episode", key) == json.loads(accepted), "Go retrieval mismatch")
 
+    pcm_key, pcm_audio, repeated_audio, pcm_document = pcm_fixture(h, rust)
+    pcm_observations = []
+    for index, actor in enumerate(contributors):
+        values = {"credential": actor["credential"], "idempotency_key": "native-" + str(index),
+                  "document": pcm_document}
+        submitted = native_origin.command("submit", **values)
+        check(submitted.get("replayed") is False, "native initial submission was replayed")
+        check(native_origin.command("submit", **values) == submitted | {"replayed": True},
+              "native replay changed observation or status")
+        pcm_observations.append(submitted["observationId"])
+        drain_publication()
+        check(h.request(origin + "/v1/episodes/" + pcm_key + "/segments")[0] == (404 if index == 0 else 200),
+              "native submission ignored corroboration")
+
+    def native_playback(driver, status):
+        for episode, document in [(key, json.loads(accepted)), (pcm_key, pcm_document)]:
+            expected = document if status == 200 else None
+            check(driver.command("lookup", key=episode) == {"document": expected},
+                  "native fresh lookup mismatch")
+            if status == 404:
+                check(driver.command("find", key=episode, audio=missing_file) is None,
+                      "native withdrawal retained coverage or opened audio")
+        if status == 404:
+            return
+        for audio, expected in [(reference, [[s["startMs"], s["endMs"]]
+                                            for s in json.loads(accepted)["segments"]]), *cases]:
+            result = driver.command("find", key=key, audio=str(audio), verified_complete=True)
+            check(result["clock"] == "encoded_mp3_frames" and result["decodedSamples"] is None,
+                  "native MP3 clock mismatch")
+            check([[s["startMs"], s["endMs"]] for s in result["resolution"]["segments"]] == expected,
+                  "native MP3 playback mismatch")
+        result = driver.command("find", key=pcm_key, audio=str(pcm_audio))
+        check(result == {"clock": "decoded_pcm_8000_hz", "decodedSamples": 96000,
+                         "resolution": {"version": 1, "episodeKey": pcm_key,
+                                        "segments": [{"category": "sponsor", "startMs": 4000, "endMs": 8000}]}},
+              "native normalized WAV playback mismatch")
+        check(driver.command("find", key=pcm_key, audio=str(repeated_audio)) == {"declined": "ambiguous_anchor"},
+              "native playback accepted a late repeated anchor")
+
+    native_playback(native_origin, 200)
+    feedback = {"credential": contributors[1]["credential"], "observation_id": pcm_observations[0]}
+    check(native_origin.command("vote", **feedback) == {"ok": True}, "native vote was not acknowledged")
+    check(native_origin.command("report", **feedback) == {"ok": True}, "native report was not acknowledged")
+    pcm_playback = "/v1/episodes/" + pcm_key + "/segments"
+    h.await_status(origin + pcm_playback, 404, writer)
+    check(native_origin.command("lookup", key=pcm_key) == {"document": None},
+          "native report withdrawal lookup was stale")
+    check(native_origin.command("find", key=pcm_key, audio=missing_file) is None,
+          "native report withdrawal retained playback")
+    client("moderate", "--observation", pcm_observations[0], "--action", "dismiss-reports",
+           "--reason", "synthetic integration check", credential=admin["credential"])
+    h.await_status(origin + pcm_playback, 200, writer)
+    native_playback(native_origin, 200)
+
     publication, mirror = h.root / "publication", h.root / "mirror"
     pointer = capture_snapshot("initial snapshot")
     upstream_address, mirror_address = loopback(), loopback()
@@ -356,6 +483,8 @@ def roundtrip(h, protocol, rust, ctl, community, sync, dsn, key, reference, anno
            label="initial mirror")
     reader = h.start([sync, "serve", "-root", mirror, "-addr", mirror_address])
     h.await_status(mirror_url + playback, 200, reader)
+    native_mirror = NativeClient(h, native, mirror_url)
+    native_playback(native_mirror, 200)
 
     def resolve_mirror():
         status, data = h.request(mirror_url + playback)
@@ -373,7 +502,11 @@ def roundtrip(h, protocol, rust, ctl, community, sync, dsn, key, reference, anno
     for index, (action, status) in enumerate(transitions):
         client("moderate", "--observation", observations[0], "--action", action,
                "--reason", "synthetic integration check", credential=admin["credential"])
+        client("moderate", "--observation", pcm_observations[0], "--action", action,
+               "--reason", "synthetic integration check", credential=admin["credential"])
         h.await_status(origin + playback, status, writer)
+        h.await_status(origin + pcm_playback, status, writer)
+        native_playback(native_origin, status)
         previous = pointer
         pointer = capture_snapshot(f"moderation {index + 1} {action} snapshot")
         check(pointer["revision"] > previous["revision"], "publication revision did not advance")
@@ -382,15 +515,22 @@ def roundtrip(h, protocol, rust, ctl, community, sync, dsn, key, reference, anno
         check(changes_status == 200, "changes artifact unavailable")
         changes = json.loads(raw_changes)
         check(changes["parent"] == previous["snapshot"], "change parent mismatch")
-        check(changes["deletes"] == ([key] if status == 404 else []), "deletion tombstone mismatch")
+        check(changes["deletes"] == (sorted([key, pcm_key]) if status == 404 else []),
+              "deletion tombstone mismatch")
         synchronize(status)
+        h.await_status(mirror_url + pcm_playback, status, reader)
+        native_playback(native_mirror, status)
         if status == 200:
             resolve_mirror()
         if index + 1 < len(transitions):
             writer = start_writer(status)
     h.stop(source)
     check(h.request(mirror_url + playback)[0] == 404, "offline mirror retained removed coverage")
+    native_playback(native_mirror, 404)
+    native_origin.finish()
+    native_mirror.finish()
     print("community: invitations, trusted corroboration, replay, publication, mirror playback, hide/restore/hide tombstones", flush=True)
+    print("native Rust HTTP: private submit/replay, vote/report withdrawal, fresh origin/mirror lookup, MP3 and decoded WAV proposals, late ambiguity", flush=True)
 
 
 def main():
@@ -414,6 +554,10 @@ def main():
         h.run(["cargo", "build", "--locked", "--manifest-path", sdk / "Cargo.toml", "--bin", "soundskip"],
               timeout=600, label="build Rust CLI")
         rust = h.root / "target/debug/soundskip"
+        h.run(["cargo", "build", "--locked", "--manifest-path", sdk / "Cargo.toml",
+               "--features", "http,player", "--example", "interop_native"],
+              timeout=600, label="build native Rust HTTP driver")
+        native = h.root / "target/debug/examples/interop_native"
         binaries = {}
         for command in ("soundskip-community", "soundskip-ctl", "soundskip-sync"):
             binary = h.root / command
@@ -424,9 +568,9 @@ def main():
         identity(h, protocol, rust, ctl)
         key, reference, annotations, cases = mp3_vectors(h, protocol, rust)
         dsn = database(h, args.local_postgres, external)
-        roundtrip(h, protocol, rust, ctl, binaries["soundskip-community"], binaries["soundskip-sync"],
+        roundtrip(h, protocol, rust, native, ctl, binaries["soundskip-community"], binaries["soundskip-sync"],
                   dsn, key, reference, annotations, cases)
-    print("PASS: synthetic P0-P3 CLI round trip")
+    print("PASS: synthetic P0-P4 CLI and native HTTP round trip")
 
 
 if __name__ == "__main__":

@@ -1,24 +1,18 @@
 # Soundskip
 
-Rust library and `soundskip` CLI for locating sponsor intervals using exact local audio anchors.
+Rust SDK and CLI for locating sponsor breaks in a listener’s copy of a podcast.
 
-Experimental v0 supports signed 16-bit mono 8 kHz PCM WAV; experimental v1 adds
-native raw MP3 frame matching and public-identifier-derived episode keys.
-The SDK does not resample, transcode, play audio, or use audio/network services.
-
-**Resolved intervals are candidates, NOT an automatic skip command.** Unchanged
-anchors can enclose editorial material. In controlled speech tests, native exact
-matching returned two wrong-skip candidates covering 2045 ms of editorial audio;
-the acoustic prototype returned one covering 1000 ms. These small constructed
-tests do not estimate podcast accuracy. See [speech results](experiments/results-speech.md)
-and [synthetic results](experiments/results-synthetic.md) before using a result.
+Players can share annotations even when inserted ads shift the timeline.
+Soundskip matches the audio on each side of a break locally, without changing
+the feed or sending audio to a server. **Treat every interval as a candidate.**
+An editor can replace an ad with a story and leave both boundaries intact.
 
 ## Quick start
 
-Requires Rust with Cargo. Run from this checkout:
+From this checkout with stable Rust and Cargo, generate two synthetic episodes
+and transfer a mark from one to the other:
 
 ```sh
-cargo test --locked
 cargo run --locked --example make_demo -- target/demo
 cargo run --locked -- mark target/demo/reference.wav \
   --episode demo --start-ms 2000 --end-ms 4000 > target/demo/annotations.json
@@ -26,87 +20,48 @@ cargo run --locked -- resolve target/demo/listener.wav \
   --episode demo --annotations target/demo/annotations.json
 ```
 
-The generator writes deterministic synthetic WAVs. The reference has a 2-second
-sponsor gap; the listener has an earlier start and a 700 ms gap. The last command
-prints:
+The two-second reference break starts earlier and lasts 700 ms in the listener’s copy:
 
 ```json
 {"version":0,"episodeKey":"demo","segments":[{"category":"sponsor","startMs":1500,"endMs":2200}]}
 ```
 
-`mark` prints the manifest to stdout. Its demo output matches
-[`examples/demo.json`](examples/demo.json), the shared body for
-`GET /v0/episodes/demo/segments`. This package reads local annotation files; it
-does not implement an HTTP client or server. Errors go to stderr with a nonzero
-exit status and no result on stdout.
+The CLI reads local files. This example uses [v0 PCM](https://github.com/soundskip/protocol/blob/main/SPEC.md).
+For v1, see [episode identity and native MP3 marking](docs/native-mp3.md).
 
-## MP3 and identity
+## Player integration
 
-[Native MP3 usage and limits](docs/native-mp3.md) covers v1 identity, exact
-frame-index marking, encoded-frame-clock times, offline ffmpeg checks, and
-fail-closed behavior. Existing v0 commands below remain compatible.
+Run the [Rust example](examples/player_local.rs) to compare exact and acoustic
+matches on the same generated WAV:
 
 ```sh
-cargo run --offline --locked -- identity --kind guid \
-  --podcast 550e8400-e29b-41d4-a716-446655440000 --guid ep-1
+cargo run --locked --features player --example player_local
 ```
 
-## Matching and validation
+[The player API](docs/player.md) combines the [metadata client](docs/client.md)
+with [local decoding](docs/media.md) for supported WAV, MP3, AAC and M4A files.
+Supply your own transport or add the `http` feature for native HTTPS. The default
+build needs neither networking nor a general-purpose decoder.
 
-The [Soundskip v0 specification](https://github.com/soundskip/protocol/blob/main/SPEC.md)
-is the source of truth for the wire contract, validation, exact-window PCM
-matching, and shared fixtures. This SDK limits local listener boundaries to
-24 hours and returns results sorted by local time.
+- [Exact streaming](docs/stream.md) processes PCM samples or raw MP3 frames as
+  they arrive. Finish only after verifying the stream is complete. A later
+  duplicate can invalidate an earlier match.
+- [Acoustic matching](docs/acoustic.md) can recognize re-encoded audio. It uses
+  a separate local document, never a fallback for a failed v1 lookup or match.
+  A [private fingerprint cache](docs/cache.md) lets players reuse local scans.
 
-The library exposes `PcmAudio::read_wav`, `PcmAudio::from_samples`, `mark`,
-`Manifest::from_json`, and `resolve`. `from_samples` assumes mono 8 kHz input;
-`Manifest::from_json` validates the wire contract. Call `Manifest::validate`
-after direct construction or mutation; `resolve` always validates again.
+## Matching limits
 
-## Limits and checks
+In [2,200 simulations](experiments/results-rust.md), the default acoustic policy
+returned no wrong candidates and abstained 1,400 times. It required evidence
+inside the break, so it missed all 200 cases with replacement ads. Easy-case
+recall was 400/600, below the 95% target. These results describe generated audio,
+not accuracy on podcasts.
 
-Both files must preserve the exact anchor PCM. Re-encoding, gain changes,
-resampling, edits within an anchor, or shifts off the 10 ms grid can prevent a
-match. Repeated content can make anchors ambiguous. Successful matching proves
-only that the anchor windows match; it does not classify the intervening audio.
-PCM audio is loaded into memory, and every candidate window is SHA-256 hashed;
-large PCM files have not been benchmarked. Annotation input is limited to 1 MiB
-and 1024 segments.
-
-```sh
-cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
-```
-
-Tests cover the shared digests, earlier/later shifts, variable/empty gaps,
-repeated/missing/off-grid anchors, overlaps, strict JSON, WAV validation, and CLI
-success/error output using deterministic synthetic audio.
-
-The optional [interoperability workflow](.github/workflows/interoperability.yml)
-checks the public SDK, server, and protocol `main` branches weekly and on manual
-request. To run the same test with a built Go server and protocol fixtures:
-
-```sh
-SOUNDSKIP_SERVER=/path/to/soundskip-server \
-SOUNDSKIP_PROTOCOL_FIXTURE=/path/to/protocol/examples/demo.json \
-cargo test --locked --test interop -- --ignored --nocapture
-```
-
-The test reads the explicit protocol `examples/demo.json` and its adjacent
-`matching.json` at runtime. It checks marking, HTTP lookup and 404, then resolves
-the matching cases using temporary synthetic WAVs and loopback HTTP. Normal
-`cargo test` skips it.
-
-## Offline benchmarks
-
-[Run the local matching benchmark](experiments/README.md) against deterministic
-synthetic fixtures or your existing authorized LibriSpeech test-clean files.
-It measures abstentions, boundary errors and editorial loss, with no media
-downloads. The required CI `check` also runs representative FFmpeg MP3 tests and
-synthetic experiment tests. Speech tests are optional and require local files.
-
-[MP3 packet identity](experiments/mp3-packets.md) records the earlier
-frame-preservation experiment; neither benchmark changes the v0 protocol.
+Run `cargo test --locked --all-features` for the Rust suite. See
+[offline benchmarks](experiments/README.md) and
+[server interoperability](docs/interoperability.md) for the codec and
+cross-repository checks.
 
 ## License
 

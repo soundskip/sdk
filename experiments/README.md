@@ -1,23 +1,42 @@
-# Local matching benchmark
+# Local matching simulations
 
-Evaluate paired local files against explicit truth labels, without fetching media.
-This benchmark is for SDK developers. It includes generated nonmusic noise and
-an optional controlled-splice extension for existing CC BY speech. Unchanged
-anchors can enclose editorial material: resolved intervals are candidates, not
-an automatic skip command. [Synthetic results](results-synthetic.md) and
-[speech results](results-speech.md) record measured wrong skips; neither suite
-establishes podcast accuracy.
+Generate seeded nonmusic PCM and measure candidate intervals against construction truth, entirely offline.
+
+These tools are for SDK developers. Resolved boundaries can enclose editorial
+material; reports expose that failure and never authorize automatic skipping.
+No recordings, external speech corpus, downloads, or credentials are required.
 
 ## Run
 
-Use Python 3.11+, Rust with Cargo, and local `ffmpeg`/`ffprobe` with `libmp3lame`.
-Run from the SDK repository root. Build the native CLI from this checkout:
+Use Python 3.11+ from the SDK repository root:
+
+```sh
+python3 -m unittest discover -s experiments -p 'test_*.py' -v
+python3 experiments/simulation.py --profile smoke --output /tmp/soundskip-smoke.json
+```
+
+The envelope prototype deliberately fails the safety gate and exits 1. Its
+editorial-substitution cases show why surrounding anchors are insufficient.
+JSON reports retain every failure. Codec cases are explicitly `not-run` unless
+you add `--ffmpeg` with local FFmpeg and `libmp3lame` installed.
+
+```sh
+python3 experiments/simulation.py --profile comprehensive --ffmpeg \
+  --output /tmp/soundskip-comprehensive.json
+```
+
+This runs 2,200 seeded cases in one matcher process, including an hour-long
+rendition. [Simulation details](simulation.md) describe coverage, thresholds,
+performance accounting, and adapters for new Rust APIs. The
+[seeded snapshot](results-seeded.md) records measured failures and a codec timeout.
+
+## Exact CLI checks
+
+With Rust/Cargo and local FFmpeg/ffprobe installed:
 
 ```sh
 cargo build --locked
 python3 experiments/benchmark.py generate /tmp/soundskip-bench-fixtures
-python3 experiments/benchmark.py run /tmp/soundskip-bench-fixtures/suite.json \
-  --backend acoustic --repeats 3 --output /tmp/soundskip-acoustic.json
 python3 experiments/benchmark.py run /tmp/soundskip-bench-fixtures/suite.json \
   --backend native --cli target/debug/soundskip \
   --repeats 3 --output /tmp/soundskip-native.json
@@ -26,23 +45,12 @@ SOUNDSKIP_BENCH_CLI="$PWD/target/debug/soundskip" SOUNDSKIP_BENCH_FFMPEG=1 \
 cargo test --locked --test mp3_ffmpeg -- --ignored
 ```
 
-The fixture directory must be empty. Use `generate --without-ffmpeg DIRECTORY`
-for WAV-only cases. Keep generated audio and local reports outside Git. Cargo
-can build with `--offline` once dependencies are cached. The benchmark never
-fetches media or invokes a network matching service.
+The fixture directory must be empty. Add `--without-ffmpeg` to `generate` for
+WAV-only cases. [The paired-file contract](benchmark.md) retains generic local
+truth compatibility; it is not a data collection workflow. That older runner
+isolates each case in a process. The seeded runner avoids that startup cost.
+Keep generated audio and full reports outside Git.
 
-The required CI `check` installs local codec tools and runs both the ignored Rust
-FFmpeg tests and Python synthetic/native/codec tests. It needs no corpus, media
-downloads or credentials. Optional speech integration tests are skipped unless
-`SOUNDSKIP_BENCH_SPEECH` points to existing local files; see
-[speech reproduction](results-speech.md#reproduction) for filenames, rights and
-commands. The committed [selection manifest](librispeech-test-clean.json) and
-[attribution notice](speech-attribution.md) remove any need for a private
-preparation manifest. No audio or third-party license text is committed.
-
-The native adapter invokes `mark FILE --episode KEY --version 1` with either
-`--start-ms/--end-ms` for WAV or `--start-frame/--end-frame` for MP3, then
-`resolve FILE --episode KEY --annotations FILE`. No sibling checkout is a runtime
-or published dependency. See [benchmark details](benchmark.md) for input contracts
-and metric definitions, and [provider metadata](provider-notes.md) for the
-separate offline assertion adapter.
+[Historical noise](results-synthetic.md) and [historical controlled speech](results-speech.md)
+pages preserve earlier measurements, not current seeded-suite results or podcast
+accuracy claims. The speech inputs and generator are not part of this workflow.

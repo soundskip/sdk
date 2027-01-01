@@ -90,28 +90,13 @@ impl Mp3Audio {
                 .get(offset..offset + 4)
                 .filter(|_| offset + 4 <= audio_end)
                 .ok_or_else(|| bad_audio("truncated MPEG header"))?;
-            if header[0] != 0xff || header[1] & 0xe0 != 0xe0 {
-                return Err(bad_audio("invalid MPEG frame sync"));
-            }
-            if (header[1] >> 3) & 3 != 3 || (header[1] >> 1) & 3 != 1 {
-                return Err(bad_audio("expected MPEG-1 Layer III"));
-            }
-            let bitrate_index = (header[2] >> 4) as usize;
-            let rate_index = ((header[2] >> 2) & 3) as usize;
-            const BITRATES: [usize; 16] = [
-                0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0,
-            ];
-            const RATES: [u32; 3] = [44_100, 48_000, 32_000];
-            if bitrate_index == 0 || bitrate_index == 15 || rate_index == 3 || header[3] & 3 == 2 {
-                return Err(bad_audio("free-format or reserved MPEG header"));
-            }
-            let rate = RATES[rate_index];
+            let info = parse_frame_header(header)?;
+            let rate = info.sample_rate;
             if sample_rate != 0 && sample_rate != rate {
                 return Err(bad_audio("sample rate changes within MP3"));
             }
             sample_rate = rate;
-            let frame_len = 144_000 * BITRATES[bitrate_index] / rate as usize
-                + usize::from((header[2] >> 1) & 1);
+            let frame_len = info.len;
             let end = offset
                 .checked_add(frame_len)
                 .ok_or_else(|| bad_audio("frame offset overflow"))?;
@@ -119,23 +104,7 @@ impl Mp3Audio {
                 return Err(bad_audio("truncated MPEG frame"));
             }
             let frame = &bytes[offset..end];
-            let crc_bytes = if header[1] & 1 == 0 { 2 } else { 0 };
-            let side_bytes = if header[3] >> 6 == 3 { 17 } else { 32 };
-            let xing_offset = 4 + side_bytes;
-            // Reject both CRC-offset conventions rather than allowing a seek-header bypass.
-            if [xing_offset, xing_offset + crc_bytes]
-                .into_iter()
-                .any(|offset| {
-                    frame
-                        .get(offset..offset + 4)
-                        .is_some_and(|s| s == b"Xing" || s == b"Info")
-                })
-                || [36, 36 + crc_bytes]
-                    .into_iter()
-                    .any(|offset| frame.get(offset..offset + 4) == Some(b"VBRI"))
-            {
-                return Err(bad_audio("Xing/Info/VBRI seek headers are unsupported"));
-            }
+            validate_frame(frame)?;
             boundaries
                 .try_reserve(1)
                 .map_err(|_| bad_audio("frame index allocation failed"))?;
@@ -341,11 +310,105 @@ pub fn resolve(
     })
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct FrameHeader {
+    pub len: usize,
+    pub sample_rate: u32,
+}
+
+pub(crate) fn parse_frame_header(header: &[u8]) -> Result<FrameHeader, Error> {
+    if header.len() < 4 {
+        return Err(bad_audio("truncated MPEG header"));
+    }
+    if header[0] != 0xff || header[1] & 0xe0 != 0xe0 {
+        return Err(bad_audio("invalid MPEG frame sync"));
+    }
+    if (header[1] >> 3) & 3 != 3 || (header[1] >> 1) & 3 != 1 {
+        return Err(bad_audio("expected MPEG-1 Layer III"));
+    }
+    let bitrate_index = (header[2] >> 4) as usize;
+    let rate_index = ((header[2] >> 2) & 3) as usize;
+    const BITRATES: [usize; 16] = [
+        0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0,
+    ];
+    const RATES: [u32; 3] = [44_100, 48_000, 32_000];
+    if bitrate_index == 0 || bitrate_index == 15 || rate_index == 3 || header[3] & 3 == 2 {
+        return Err(bad_audio("free-format or reserved MPEG header"));
+    }
+    let sample_rate = RATES[rate_index];
+    Ok(FrameHeader {
+        len: 144_000 * BITRATES[bitrate_index] / sample_rate as usize
+            + usize::from((header[2] >> 1) & 1),
+        sample_rate,
+    })
+}
+
+pub(crate) fn validate_frame(frame: &[u8]) -> Result<(), Error> {
+    let header = parse_frame_header(frame)?;
+    if frame.len() != header.len {
+        return Err(bad_audio("truncated MPEG frame"));
+    }
+    let crc_bytes = if frame[1] & 1 == 0 { 2 } else { 0 };
+    let side_bytes = if frame[3] >> 6 == 3 { 17 } else { 32 };
+    let xing_offset = 4 + side_bytes;
+    // Both CRC-offset conventions must reject unsupported seek headers.
+    if [xing_offset, xing_offset + crc_bytes]
+        .into_iter()
+        .any(|offset| {
+            frame
+                .get(offset..offset + 4)
+                .is_some_and(|s| s == b"Xing" || s == b"Info")
+        })
+        || [36, 36 + crc_bytes]
+            .into_iter()
+            .any(|offset| frame.get(offset..offset + 4) == Some(b"VBRI"))
+    {
+        return Err(bad_audio("Xing/Info/VBRI seek headers are unsupported"));
+    }
+    Ok(())
+}
+
+pub(crate) fn parse_id3_header(header: &[u8]) -> Result<(usize, bool), Error> {
+    if header.len() != 10 || &header[..3] != b"ID3" {
+        return Err(bad_audio("truncated ID3 header"));
+    }
+    let allowed_flags = match header[3] {
+        2 => 0xc0,
+        3 => 0xe0,
+        4 => 0xf0,
+        _ => return Err(bad_audio("unsupported ID3 version")),
+    };
+    if header[4] == 0xff
+        || header[5] & !allowed_flags != 0
+        || header[6..10].iter().any(|b| b & 0x80 != 0)
+    {
+        return Err(bad_audio("invalid ID3 header"));
+    }
+    let size = header[6..10]
+        .iter()
+        .fold(0usize, |n, b| (n << 7) | usize::from(*b));
+    Ok((size, header[3] == 4 && header[5] & 0x10 != 0))
+}
+
+pub(crate) fn validate_id3_footer(header: &[u8], footer: &[u8]) -> Result<(), Error> {
+    if footer.len() != 10 || &footer[..3] != b"3DI" || footer[3..] != header[3..] {
+        return Err(bad_audio("invalid ID3 footer"));
+    }
+    Ok(())
+}
+
+pub(crate) fn has_id3v1_tail(bytes: &[u8]) -> bool {
+    bytes
+        .len()
+        .checked_sub(128)
+        .is_some_and(|offset| bytes.get(offset..offset + 3) == Some(b"TAG"))
+}
+
 fn audio_extent(bytes: &[u8]) -> Result<(usize, usize), Error> {
     let mut start = 0;
     let mut end = bytes.len();
     let mut metadata = 0;
-    if end >= 128 && bytes.get(end - 128..end - 125) == Some(b"TAG") {
+    if has_id3v1_tail(bytes) {
         end -= 128;
         metadata += 128;
     }
@@ -354,22 +417,7 @@ fn audio_extent(bytes: &[u8]) -> Result<(usize, usize), Error> {
             .get(start..start + 10)
             .filter(|_| start + 10 <= end)
             .ok_or_else(|| bad_audio("truncated ID3 header"))?;
-        let allowed_flags = match header[3] {
-            2 => 0xc0,
-            3 => 0xe0,
-            4 => 0xf0,
-            _ => return Err(bad_audio("unsupported ID3 version")),
-        };
-        if header[4] == 0xff
-            || header[5] & !allowed_flags != 0
-            || header[6..10].iter().any(|b| b & 0x80 != 0)
-        {
-            return Err(bad_audio("invalid ID3 header"));
-        }
-        let size = header[6..10]
-            .iter()
-            .fold(0usize, |n, b| (n << 7) | usize::from(*b));
-        let footer = header[3] == 4 && header[5] & 0x10 != 0;
+        let (size, footer) = parse_id3_header(header)?;
         let tag_len = 10 + size + if footer { 10 } else { 0 };
         metadata += tag_len;
         if metadata > MAX_METADATA_BYTES {
@@ -380,9 +428,7 @@ fn audio_extent(bytes: &[u8]) -> Result<(usize, usize), Error> {
         }
         if footer {
             let actual = &bytes[start + 10 + size..start + tag_len];
-            if &actual[..3] != b"3DI" || actual[3..] != header[3..] {
-                return Err(bad_audio("invalid ID3 footer"));
-            }
+            validate_id3_footer(header, actual)?;
         }
         start += tag_len;
     }

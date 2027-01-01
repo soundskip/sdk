@@ -9,7 +9,8 @@ Each case ran three times in a fresh worker, with Python 3.11.18 on Linux aarch6
 and FFmpeg 9.0.2. The native CLI was a debug build, SHA-256
 `0efada42f65afcdca4509126887308de3c197dcf2b63eae470b024cf6694739c`.
 A separate-target `cargo build --offline --locked` reproduced the same binary
-hash. The snapshot's 31 core/provider tests passed against that fresh executable.
+hash. The snapshot recorded 31 passing tests against that fresh executable;
+that historical count includes tests no longer shipped in this checkout.
 Use [the run commands](README.md) to build this checkout and reproduce decisions;
 binary hashes and timings depend on the toolchain and environment. Native debug
 timings are not release-performance measurements.
