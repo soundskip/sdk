@@ -1,8 +1,9 @@
 # Rust engine simulation results
 
-Strict acoustic passed the observed-safety and performance gates but failed the
-suite's broad replacement-recall gate. Both boundary-only modes produced
-editorial errors in smoke testing.
+The default acoustic matcher returned no wrong intervals in 2,200 simulations.
+It also missed every replacement in the 200 variable-fill and multi-break cases.
+That puts easy-case recall at 400/600 (67%), below the 95% target. Both
+boundary-only modes proposed skipping editorial audio in the smaller smoke test.
 
 `examples/simulation_worker.rs` connects the seeded simulation suite to the Rust
 matching APIs. The default engine requires known-inside acoustic evidence.
@@ -11,11 +12,11 @@ candidate intervals for review, never automatic skip instructions.
 
 ## Reproduction
 
-Build and run from the SDK checkout containing both the worker and
-`experiments/simulation.py`:
+Run either profile from the SDK root. Both commands write a JSON report and
+exit 1 when the broad recall check fails.
 
 ```sh
-cargo build --offline --locked --release --example simulation_worker
+cargo build --locked --release --example simulation_worker
 mkdir -p target/simulation-tmp
 export TMPDIR="$PWD/target/simulation-tmp"
 python3 experiments/simulation.py --profile smoke --ffmpeg \
@@ -36,12 +37,6 @@ long case, comprehensive uses 2200 cases and an initial one-hour case. Later
 long-family cases last 30-90 seconds. Each family has two smoke cases or 100
 comprehensive cases. Re-encoding independently encodes the reference at 64 kbps
 and listener at 96 kbps, at 44.1 kHz, then decodes each to mono i16/8 kHz.
-
-The measured checkout used Rust engines at `50c54e9` and the simulation harness
-at `8da8177` in a separate worktree. Its actual command replaced
-`experiments/simulation.py` with `../simulation/experiments/simulation.py` and
-used an absolute worker path. This is measurement plumbing, not a dependency on
-a sibling repository. Both components must be integrated for the commands above.
 
 All runs used unchanged gates: zero errors, omissions, wrong candidates,
 editorial-loss milliseconds, or negative-family candidates; coverage of all 22
@@ -240,76 +235,7 @@ proposals; editorial islands within a mostly matching gap also need measurement.
 Zero observed editorial loss on generated cases cannot establish safety on
 recordings outside this suite.
 
-Run the worker guards in CI:
-
-```sh
-cargo fmt --all --check
-cargo clippy --offline --locked --all-targets -- -D warnings
-cargo test --offline --locked --example simulation_worker
-```
-
-The worker tests exercise known-audio positives, gain invariance, whole-listener
-late-duplicate rejection in every mode, incomplete input, editorial islands,
-full-gap replacement, the explicit boundary-only contrast, and recovery after a
-malformed request. Keep a strict-engine FFmpeg smoke report as a CI artifact
-using the smoke reproduction command. Its exit status is the broad suite gate,
-not a claim that strict matching supports variable-fill. A strict-specific guard
-should additionally assert zero wrong candidates/editorial loss/negative
-candidates, zero errors or omissions, all families measured, and at least 95%
-fully correct unchanged-inside easy cases. Assert measured gain and re-encode
-positives so an always-abstain implementation cannot pass. Preserve the original
-broad gate result rather than lowering `--min-easy-recall` or suppressing its
-failure.
-
-After the smoke run, this separate strict-engine CI predicate reads the same
-report without changing its broad gate result:
-
-```sh
-python3 - /tmp/rust-smoke-acoustic.json <<'PY'
-import json
-import sys
-
-report = json.load(open(sys.argv[1]))
-for name, passed in report["checks"].items():
-    if name != "easyRecall":
-        assert passed, name
-rows = report["rows"]
-cohort = {"identical", "midroll", "gain", "normalization"}
-known = [row for row in rows if row["family"] in cohort]
-def correct(row):
-    m = row.get("metrics", {})
-    return (row["status"] == "resolved" and m.get("editorialLossMs", 1) == 0
-            and m.get("sponsorMissMs", 1) == 0)
-assert known and sum(map(correct, known)) / len(known) >= 0.95
-for family in ("gain", "reencode"):
-    group = [row for row in rows if row["family"] == family]
-    assert group and sum(map(correct, group)) / len(group) >= 0.95, family
-for row in rows:
-    if row["status"] == "resolved":
-        evidence = row["evidence"]
-        assert evidence["engine"] == "acoustic"
-        assert evidence["knownInsideRequired"] is True
-        assert evidence["minSimilarity"] == 0.94 and evidence["minMargin"] == 0.06
-print("strict-engine guard passed; broad suite passed:", report["passed"])
-PY
-```
-
-The measured smoke report passes this predicate while retaining
-`passed: false` and a failed `easyRecall` broad gate. The original suite command
-still exits 1; a CI job adopting the distinct predicate must retain that status
-and the JSON report in its artifacts rather than label the broad suite passing.
-
-Verification passed `cargo fmt --all --check`,
-`cargo clippy --offline --locked --all-targets -- -D warnings`,
-`cargo test --offline --locked`, the four explicit example tests, and
-`git diff --check origin/main`. The documented strict predicate passed on both
-the smoke and complete comprehensive report. The comprehensive family table was
-checked against every report row. Ignored server integration, external-codec
-unit tests, and the separate multi-hour CPU benchmark were not enabled by the
-ordinary Rust test command; the seeded suite's codec cases did run with FFmpeg.
-
-Useful additional guards cover sub-256 ms editorial edits, multiple marks with
-partial failure, source/listener chunk-size invariance, truncated WAV payloads,
-removed gaps, unsupported sample rates, and request-size recovery. Performance
-checks need an otherwise idle runner; measured resolve time includes reference
-marking, both WAV passes, JSONL transport, and Python WAV writing.
+See [the simulation guide](simulation.md) for regression checks. They measure
+how often the matcher recognizes known audio and whether it proposes skipping
+editorial content. Passing those checks does not meet the broader target for
+replacement ads. Report both results.
