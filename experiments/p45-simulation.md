@@ -21,13 +21,21 @@ cargo build --offline --locked --release --example p45_worker
 cargo test --offline --locked --example p45_worker
 python3 -m unittest discover -s experiments -p 'test_p45_simulation.py'
 mkdir -p target/p45-scratch
-python3 experiments/p45_simulation.py --engine variants \
-  --worker './target/release/examples/p45_worker --engine variants' \
-  --ffmpeg --gate ci --scratch target/p45-scratch \
-  --output target/p45-variants-ci.json
+python3 experiments/p45_ci.py \
+  --worker target/release/examples/p45_worker \
+  --scratch target/p45-scratch --output-dir target/p45-ci
 ```
 
-The CI gate scores all 27 families, including the 20 ms editorial island. It
+The CI driver runs both engines through all 27 families and repeats the 20 ms
+editorial-island family across 20 independent case seeds per engine (indices
+`16 + 27*k`, including 43 and 97). It runs every probe even after failure, retains
+all 42 full reports and writes `summary.json` with each selected/full gate,
+resource measurements, errors, source digests and deduplicated case totals.
+Use a fresh output directory to retain prior runs. Repeated index 16 is counted
+once in unique-case totals; differing repeated predictions fail the driver.
+`--engine` scopes a run and `--island-seeds` makes sweep size explicit.
+
+The per-engine CI gate scores all 27 families, including the 20 ms editorial island. It
 requires all requests accounted, every family represented, zero wrong candidates,
 zero editorial loss, unchanged sources/worker and at least 95% supported-positive
 recall independently per known control family. Variants require full sponsor
@@ -44,9 +52,11 @@ errors, codec generation failures, missing measurements and safety losses still
 fail; the strict full gate also remains unchanged. Do not infer new unsupported
 categories from a failing result.
 
-For alignment CI, also replay indices 43 and 97 with `--cases 1 --gate safety`
-and separate output reports. These known 20 ms island failures occur outside
-the first 27 cases. Run both shards even when the main gate fails. The older
+The driver's island sweeps use `--cases 1 --gate safety` and separate reports.
+These negatives may abstain but may not cover editorial samples; the main gate's
+known-positive controls prevent an always-abstaining engine from passing the
+combined check. The known alignment failures at 43 and 97 occur outside the
+first 27 cases and are always included in the default sweep. The older
 six-case `--gate smoke` subset omits editorial islands and is insufficient as
 a safety CI job.
 

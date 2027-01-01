@@ -17,7 +17,7 @@ Measurements use a fixed archive of integrated SDK commit
 runner. No library code, thresholds, seed or fixture construction changed during
 the runs. All source/binary stability checks passed. Rust release worker build,
 two worker protocol tests and example Clippy with warnings denied passed.
-Python checks passed 53 tests, with four existing skips; 17 belong to the new
+Python checks passed 55 tests, with four existing skips; 19 belong to the new
 construction/metric suite.
 
 An evaluator audit caught a gate bug before CI wiring: any safe hit originally
@@ -152,6 +152,20 @@ alignment support.
 
 ### Commands and CI
 
+The recommended single command runs both 27-case guards plus 20 independently
+seeded 20 ms island probes per engine. It never stops at the first failure and
+retains every report, the strict full-gate result, resource measurements and a
+summary manifest. Use a fresh output directory for each baseline/fix run:
+
+```sh
+python3 experiments/p45_ci.py \
+  --worker target/release/examples/p45_worker \
+  --scratch target/p45-scratch --output-dir target/p45-ci
+```
+
+The driver includes indices 16, 43, 70, 97 and the remaining `16 + 27*k` indices
+through 529 for both engines. No repeated seed is selected from listener truth.
+The following individual commands reproduce its main gates and known failures.
 Run the 27-case guard for each engine after building the worker:
 
 ```sh
@@ -214,6 +228,36 @@ families, source changes or inadequate supported control coverage still fail CI.
 New limits must not be inferred from observed failures or introduced to waive a
 regression. The older six-case guard omits the editorial-island family and is
 not sufficient as the safety CI job.
+
+## Repeated-island CI driver baseline
+
+The single-command driver completed all **42 runs** on the same integrated
+baseline, retained every full report and returned **exit 1**. Each engine has
+46 unique cases: its 27-family smoke plus 19 additional island seeds, with the
+repeated index 16 deduplicated. No repeated prediction disagreed; source and
+worker digests stayed fixed across all runs.
+
+| Unique CI cohort | Variants | Alignment |
+| --- | ---: | ---: |
+| Recorded / requested | 46 / 46 | 46 / 46 |
+| Island seeds tested | 20 | 20 |
+| Wrong island candidates | 18 | 7 |
+| Editorial loss | 360 ms | 140 ms |
+| Errors / expected-ineligible errors | 3 / 3 | 0 / 0 |
+| Selected sub-gates failed / executed | 19 / 21 | 7 / 21 |
+
+The expanded alignment island failures are **43, 97, 421, 448, 475, 502 and 529**,
+each losing 20 ms. The earlier 270-case alignment run exercised only the first
+ten island seeds and therefore found only 43/97. This repeated safety sweep is
+a separate cohort, not a new 540-case alignment accuracy claim. The driver
+preserves each main full-gate result, including the passing 27-case alignment
+gate, alongside every failing island safety gate. No failure was waived.
+
+Full reports and `summary.json` remain in designated local scratch under
+`coverage-ci-baseline/`; prior raw and corrected large-run reports remain
+untouched. Driver SHA-256:
+`0b8ea7d66207a0a57514b7d49f7439dcd11db286c0b33722d1c6d079708e8e9d`.
+Use a new output directory for measurements after a fix.
 
 ## Provenance
 
