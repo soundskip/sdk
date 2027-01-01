@@ -216,3 +216,19 @@ jobs:
         run: |
           export PATH="$CARGO_INSTALL_ROOT/bin:$PATH"
           sh scripts/check.sh
+      - name: Run the browser example in Chrome
+        run: |
+          python3 - <<'PY'
+          import http.server
+          import subprocess
+          import threading
+
+          with http.server.ThreadingHTTPServer(("127.0.0.1", 0), http.server.SimpleHTTPRequestHandler) as server:
+              threading.Thread(target=server.serve_forever, daemon=True).start()
+              page = f"http://127.0.0.1:{server.server_port}/examples/browser.html"
+              dom = subprocess.check_output([
+                  "google-chrome", "--headless", "--disable-background-networking",
+                  "--virtual-time-budget=10000", "--dump-dom", page,
+              ], timeout=45, text=True)
+              assert '"startMs": 2000' in dom and '"endMs": 3000' in dom, dom
+          PY
