@@ -49,6 +49,12 @@ build needs neither networking nor a general-purpose decoder.
 - [Acoustic matching](docs/acoustic.md) can recognize re-encoded audio. It uses
   a separate local document, never a fallback for a failed v1 lookup or match.
   A [private fingerprint cache](docs/cache.md) lets players reuse local scans.
+- [Known variants](docs/variants.md) let you compare several previously marked
+  ads at the same break. A new replacement still needs its own evidence.
+- [Experimental alignment](docs/alignment.md) checks modest speed changes and
+  drift on complete recordings up to ten minutes long. It can check a preroll
+  or postroll with one side of the surrounding audio missing. It trims uncertain
+  edges rather than extending a proposal into the show.
 
 ## Other languages
 
@@ -65,6 +71,12 @@ returned no wrong candidates and abstained 1,400 times. It required evidence
 inside the break, so it missed all 200 cases with replacement ads. Easy-case
 recall was 400/600, below the 95% target. These results describe generated audio,
 not accuracy on podcasts.
+
+The [variant and alignment experiments](experiments/results-p45.md) test ads
+that someone has already marked. Neither profile identifies an unseen ad.
+Short changes can escape detection, and the alignment profile keeps a filtered
+copy of the marked audio in memory. Keep it private. A match is a suggestion
+for review, never permission to skip.
 
 Run `cargo test --locked --all-features` for the Rust suite. See
 [offline benchmarks](experiments/README.md) and

@@ -5,6 +5,7 @@
 //! Enable the `player` feature for file decoding, progress and metadata lookup.
 
 pub mod acoustic;
+pub mod alignment;
 pub mod cache;
 #[cfg(feature = "client")]
 pub mod client;
@@ -15,6 +16,7 @@ pub mod mp3;
 #[cfg(feature = "player")]
 pub mod player;
 pub mod stream;
+pub mod variants;
 
 use std::{collections::HashMap, path::Path};
 
