@@ -297,6 +297,23 @@ class WorkBudgetTests(unittest.TestCase):
                 worker.close()
 
 
+class CodecTests(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("SOUNDSKIP_P45_FFMPEG"), "set SOUNDSKIP_P45_FFMPEG=1 to check MP3 round trips")
+    def test_every_comprehensive_codec_fixture_preserves_clock_and_truth(self):
+        first = p45.FAMILIES.index("reencode")
+        with tempfile.TemporaryDirectory() as temporary:
+            for index in range(first, 20 * len(p45.FAMILIES), len(p45.FAMILIES)):
+                with self.subTest(index=index):
+                    case = p45.make_case(index)
+                    sponsor = deepcopy(case.sponsor)
+                    lengths = [[(len(r.samples), r.start, r.end) for r in refs] for refs in case.references]
+                    local = len(case.local)
+                    p45.reencode(case, Path(temporary))
+                    self.assertEqual(case.sponsor, sponsor)
+                    self.assertEqual(len(case.local), local)
+                    self.assertEqual([[(len(r.samples), r.start, r.end) for r in refs] for refs in case.references], lengths)
+
+
 class CommandTests(unittest.TestCase):
     def test_every_profile_default_and_explicit_override(self):
         for profile, cases, seconds in (("smoke", 27, 60), ("comprehensive", 540, 3600)):

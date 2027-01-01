@@ -188,7 +188,7 @@ def codec_roundtrip(samples, root, slot, bitrate):
     source, encoded = root / f"{slot}.wav", root / f"{slot}.mp3"
     fixtures.write_wav(source, samples)
     fixtures.command(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(source),
-                      "-ar", "44100", "-c:a", "libmp3lame", "-b:a", bitrate, str(encoded)])
+                      "-ar", "48000", "-c:a", "libmp3lame", "-b:a", bitrate, str(encoded)])
     raw = fixtures.command(["ffmpeg", "-nostdin", "-v", "error", "-i", str(encoded),
                             "-ar", str(RATE), "-ac", "1", "-f", "s16le", "-"])
     result = array.array("h")

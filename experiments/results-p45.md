@@ -138,8 +138,14 @@ Of variants' 61 errors, 60 are visible unsupported-reference-context operations
 (20 each intro/outro/inside-only); one is codec generation at index 93. Alignment's
 one error is the same codec-generation case: decoded sample count changed, so
 the harness refused to reuse timing truth. It did not move labels, truncate
-samples or call the case an abstention. This remains an unexpected error in CI.
-All requests, errors and sponsor misses remain in reports.
+samples or call the case an abstention. It remains an unexpected error in those
+reports. All requests, errors and sponsor misses remain in reports.
+
+Those baseline codec fixtures encoded at 44.1 kHz. A later fixture-only correction
+uses 48 kHz to keep resampling ratios integral. Decode-only regression checks of
+all 20 comprehensive codec cases preserve every input length and truth interval,
+including index 93, without trimming or padding. The baseline results above were
+not rerun or replaced; the correction makes no claim about matcher coverage.
 
 The variants hour case resolved safely with full sponsor coverage but took
 30,775 ms request wall, exceeding the historical 30,000 ms long target; that

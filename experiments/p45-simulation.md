@@ -20,6 +20,7 @@ checkout containing both `variants` and `alignment` modules:
 cargo build --offline --locked --release --example p45_worker
 cargo test --offline --locked --example p45_worker
 SOUNDSKIP_P45_WORKER="$PWD/target/release/examples/p45_worker" \
+  SOUNDSKIP_P45_FFMPEG=1 \
   python3 -m unittest discover -s experiments -p 'test_p45_simulation.py'
 mkdir -p target/p45-scratch
 python3 experiments/p45_ci.py \
@@ -104,9 +105,12 @@ redefine the older short-fill benchmark.
 
 Speed uses linear interpolation at ratios 0.973/1.027. Nonlinear drift uses a
 monotone source-clock curve with coefficient 0.025. Truth comes from inverting
-that construction curve, never from matcher endpoints. Codec round trips must
-preserve decoded sample count or the row is an error. Missing `--ffmpeg` leaves
-codec rows `not-run` and fails full measurement coverage.
+that construction curve, never from matcher endpoints. MP3 round trips encode
+at 48 kHz, an integral multiple of the 8 kHz source clock, then decode at 8 kHz.
+They must preserve decoded sample count or the row is an error. The earlier
+44.1 kHz construction added two decoded samples at index 93; historical reports
+retain that generation error. No samples are trimmed or padded to repair truth.
+Missing `--ffmpeg` leaves codec rows `not-run` and fails full measurement coverage.
 
 The worker receives opaque reference/local paths, known reference marks and
 source votes, explicit context/work options and input completeness. It receives
@@ -180,7 +184,9 @@ and is exempt from these alignment-only checks.
 The Python tests include simulated candidate/overrun negatives and both profile
 defaults without running long fixtures. Setting `SOUNDSKIP_P45_WORKER` to a trusted
 built executable also checks real alignment exhaustion and a known-positive
-control. Without it, only that worker integration test is skipped.
+control. `SOUNDSKIP_P45_FFMPEG=1` enables round-trip checks of all 20 comprehensive
+codec fixtures, including index 93, without matching or long-input reruns.
+Without these variables, their respective integration tests are skipped.
 
 Each report records generator/library/worker source digests, binary digest,
 Python/codec versions, seed, command, per-case PCM hashes and source stability.
