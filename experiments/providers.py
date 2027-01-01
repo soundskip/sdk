@@ -81,22 +81,7 @@ def _required_text(value, field):
     return value
 
 
-def load_provider_assertions(path, *, provider, artifact_id, records_pointer,
-                             start_pointer, end_pointer, label_pointer, unit):
-    """Read one local JSON file using caller-supplied pointers and explicit ms/s units.
-
-    The provider and artifact ID are caller assertions. The returned source text
-    may contain private metadata; keep it local. Any malformed record rejects
-    the entire import rather than silently changing the evidence set.
-    """
-    _required_text(provider, "provider")
-    _required_text(artifact_id, "artifact_id")
-    if unit not in ("ms", "s"):
-        raise ProviderInputError("unit must be explicitly set to ms or s")
-    mapping = dict(records_pointer=records_pointer, start_pointer=start_pointer,
-                   end_pointer=end_pointer, label_pointer=label_pointer, unit=unit)
-    for pointer in (records_pointer, start_pointer, end_pointer, label_pointer):
-        _tokens(pointer)
+def _read_source(path):
     name = str(path)
     source_path = Path(path)
     if ":" in name[len(source_path.drive):] or name.startswith(("//", "\\\\")):
@@ -115,9 +100,35 @@ def load_provider_assertions(path, *, provider, artifact_id, records_pointer,
                               parse_float=Decimal, parse_constant=_reject_constant)
     except (OSError, UnicodeError, ValueError, DecimalException, RecursionError) as error:
         raise ProviderInputError(f"cannot read local JSON: {error}") from error
-    records = _lookup(document, records_pointer)
+    return document, {"path": str(source_path.resolve()),
+                      "sha256": hashlib.sha256(raw).hexdigest(), "json_text": text}
+
+
+def _records(document, pointer):
+    records = _lookup(document, pointer)
     if not isinstance(records, list) or len(records) > MAX_RECORDS:
         raise ProviderInputError("records pointer must select an array of at most 10000 records")
+    return records
+
+
+def load_provider_assertions(path, *, provider, artifact_id, records_pointer,
+                             start_pointer, end_pointer, label_pointer, unit):
+    """Read local JSON using explicit pointers and ms/s units; retain private source text.
+
+    Provider and artifact identity remain caller assertions. Any malformed
+    record rejects the entire import.
+    """
+    _required_text(provider, "provider")
+    _required_text(artifact_id, "artifact_id")
+    if unit not in ("ms", "s"):
+        raise ProviderInputError("unit must be explicitly set to ms or s")
+    mapping = dict(records_pointer=records_pointer, start_pointer=start_pointer,
+                   end_pointer=end_pointer, label_pointer=label_pointer, unit=unit)
+    for pointer in (records_pointer, start_pointer, end_pointer, label_pointer):
+        _tokens(pointer)
+    document, source = _read_source(path)
+    source["mapping"] = mapping
+    records = _records(document, records_pointer)
     assertions = []
     for index, record in enumerate(records):
         try:
@@ -143,10 +154,61 @@ def load_provider_assertions(path, *, provider, artifact_id, records_pointer,
         "provider": provider,
         "artifact_id": artifact_id,
         "artifact_match": "unverified",
-        "source": {"path": str(source_path.resolve()),
-                   "sha256": hashlib.sha256(raw).hexdigest(),
-                   "json_text": text, "mapping": mapping},
+        "source": source,
         "assertions": assertions,
+    }
+
+
+def load_provider_markers(path, *, provider, artifact_id):
+    """Import observed Omny/ART19 insertion positions without deriving playback intervals.
+
+    Positions retain provider-native coordinates and precision. ART19 null
+    positions stay unspecified. Source text may contain private metadata.
+    """
+    if provider not in ("omny", "art19"):
+        raise ProviderInputError("marker provider must be explicitly omny or art19")
+    _required_text(artifact_id, "artifact_id")
+    records_pointer, position_pointer = (
+        ("/AdMarkers", "/Offset") if provider == "omny" else ("/ad_pods", "/start_position"))
+    document, source = _read_source(path)
+    source["mapping"] = {"adapter": provider, "records_pointer": records_pointer,
+                         "position_pointer": position_pointer}
+    markers = []
+    for index, record in enumerate(_records(document, records_pointer)):
+        try:
+            if not isinstance(record, dict):
+                raise ProviderInputError("each provider record must be an object")
+            position = _lookup(record, position_pointer)
+            marker = {"source_pointer": f"{records_pointer}/{index}"}
+            if provider == "omny":
+                if not isinstance(position, str) or not re.fullmatch(
+                        r"[0-9]{2}:[0-5][0-9]:[0-5][0-9](?:\.[0-9]{1,7})?", position):
+                    raise ProviderInputError("unsupported Omny Offset; expected HH:mm:ss[.fffffff]")
+                marker["asserted_position"] = position
+                marker["asserted_marker_type"] = _required_text(
+                    _lookup(record, "/AdMarkerType"), "AdMarkerType")
+            else:
+                if position is not None and (
+                        isinstance(position, bool) or not isinstance(position, (int, Decimal))
+                        or not Decimal(position).is_finite() or position < 0):
+                    raise ProviderInputError("ART19 start_position must be a nonnegative number or null")
+                # Decimal text avoids rounding and makes no claim about playback units.
+                marker["asserted_position"] = None if position is None else str(position)
+        except ProviderInputError as error:
+            raise ProviderInputError(f"record {index}: {error}") from error
+        markers.append(marker)
+    return {
+        "schema": "soundskip-provider-markers-v1",
+        "evidence_type": "provider_assertion",
+        "authoritative": False,
+        "provider": provider,
+        "artifact_id": artifact_id,
+        "artifact_match": "unverified",
+        "source_clock": {"name": f"{provider}{position_pointer}",
+                         "unit": "HH:mm:ss[.fffffff]" if provider == "omny" else "unspecified",
+                         "playback_alignment": "unverified"},
+        "source": source,
+        "markers": markers,
     }
 
 
@@ -155,14 +217,25 @@ def main(argv=None):
     parser.add_argument("source", help="local .json file only; URLs and media are rejected")
     parser.add_argument("--provider", required=True)
     parser.add_argument("--artifact-id", required=True)
-    parser.add_argument("--records-pointer", required=True)
-    parser.add_argument("--start-pointer", required=True)
-    parser.add_argument("--end-pointer", required=True)
-    parser.add_argument("--label-pointer", required=True)
-    parser.add_argument("--unit", required=True, choices=("ms", "s"))
+    parser.add_argument("--markers", action="store_true",
+                        help="import observed Omny/ART19 insertion positions in their source clock")
+    parser.add_argument("--records-pointer")
+    parser.add_argument("--start-pointer")
+    parser.add_argument("--end-pointer")
+    parser.add_argument("--label-pointer")
+    parser.add_argument("--unit", choices=("ms", "s"))
     args = vars(parser.parse_args(argv))
+    source = args.pop("source")
+    markers = args.pop("markers")
     try:
-        result = load_provider_assertions(args.pop("source"), **args)
+        if markers:
+            mapping = {key: args.pop(key) for key in (
+                "records_pointer", "start_pointer", "end_pointer", "label_pointer", "unit")}
+            if any(value is not None for value in mapping.values()):
+                raise ProviderInputError("--markers cannot be combined with generic mapping flags")
+            result = load_provider_markers(source, **args)
+        else:
+            result = load_provider_assertions(source, **args)
     except ProviderInputError as error:
         parser.error(str(error))
     print(json.dumps(result, ensure_ascii=True, allow_nan=False, indent=2))
