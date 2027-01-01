@@ -279,6 +279,37 @@ fn minimum_mark_and_boundary_grid_phases_stay_inside() {
 }
 
 #[test]
+fn exact_detail_keeps_evidence_at_the_strict_work_boundary() {
+    let source = noise(53, 12 * 8000);
+    let doc = alignment::mark(&source, 4 * 8000, 8 * 8000).unwrap();
+    let complete = alignment::align(&doc, &source, inside()).unwrap();
+    assert!(complete.interval.is_some(), "{complete:?}");
+    assert_eq!(complete.verified_blocks, complete.inside_blocks);
+    for (limit, succeeds) in [(complete.work, true), (complete.work - 1, false)] {
+        let bounded = alignment::align(
+            &doc,
+            &source,
+            Options {
+                max_work: limit,
+                ..inside()
+            },
+        )
+        .unwrap();
+        assert_eq!(bounded.work, limit);
+        assert_eq!(bounded.inside_blocks, complete.inside_blocks);
+        assert_eq!(bounded.verified_blocks, complete.verified_blocks);
+        assert_eq!(bounded.minimum_similarity, complete.minimum_similarity);
+        if succeeds {
+            assert_eq!(bounded.interval, complete.interval);
+            assert_eq!(bounded.withheld, None);
+        } else {
+            assert!(bounded.interval.is_none());
+            assert_eq!(bounded.withheld, Some(Withheld::WorkLimit));
+        }
+    }
+}
+
+#[test]
 fn satisfied_context_does_not_spend_budget_on_optional_search() {
     let source = noise(53, 12 * 8000);
     let doc = alignment::mark(&source, 4 * 8000, 8 * 8000).unwrap();

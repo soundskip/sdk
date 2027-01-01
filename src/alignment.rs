@@ -441,6 +441,10 @@ fn verify_detail(
         let window = &reference[position..position + DETAIL_WINDOW];
         let mut best = (-1.0, predicted);
         for offset in (-DETAIL_RADIUS..=DETAIL_RADIUS).step_by(2) {
+            // Correlation is capped at one; strict selection keeps the first perfect phase.
+            if best.0 == 1.0 {
+                break;
+            }
             let start = predicted + f64::from(offset);
             let similarity = detail_similarity(window, local, start, rate, work, limit)?;
             if similarity > best.0 {
@@ -449,6 +453,9 @@ fn verify_detail(
         }
         let coarse = best.1;
         for offset in -7..=7 {
+            if best.0 == 1.0 {
+                break;
+            }
             let start = coarse + f64::from(offset) / 4.0;
             let similarity = detail_similarity(window, local, start, rate, work, limit)?;
             if similarity > best.0 {
@@ -457,11 +464,17 @@ fn verify_detail(
         }
         let center = best.1 + (DETAIL_WINDOW / 2) as f64 * rate;
         for delta in -5..=5 {
+            if best.0 == 1.0 {
+                break;
+            }
             let refined_rate = rate + f64::from(delta) * 0.002;
             if !(0.94..=1.06).contains(&refined_rate) {
                 continue;
             }
             for phase in -2..=2 {
+                if best.0 == 1.0 {
+                    break;
+                }
                 let start =
                     center - (DETAIL_WINDOW / 2) as f64 * refined_rate + f64::from(phase) / 4.0;
                 let similarity =
@@ -652,6 +665,52 @@ mod tests {
             Err(Withheld::WorkLimit)
         ));
         assert_eq!(work, 48);
+    }
+
+    #[test]
+    fn perfect_detail_windows_preserve_first_phase_and_budget() {
+        let reference: Vec<f64> = [1.0, 0.0, -1.0, 0.0]
+            .into_iter()
+            .cycle()
+            .take(768)
+            .collect();
+        let local: Vec<f64> = reference.iter().copied().cycle().take(1024).collect();
+        let features = vec![Feature([0.0; BANDS]); BLOCK];
+        let parts = [features.as_slice()];
+        let hit = Hit {
+            start: 0,
+            rate: 1.0,
+            distance: 0.0,
+        };
+        let mut work = 0;
+        assert_eq!(
+            verify_detail(&reference, &local, &parts, &[hit], &mut work, 384),
+            Ok(())
+        );
+        assert_eq!(work, 384);
+        work = 0;
+        assert_eq!(
+            verify_detail(&reference, &local, &parts, &[hit], &mut work, 383),
+            Err(Withheld::WorkLimit)
+        );
+        assert_eq!(work, 383);
+
+        let mut altered = local.clone();
+        altered[384..].fill(0.0);
+        work = 0;
+        assert_eq!(
+            verify_detail(&reference, &altered, &parts, &[hit], &mut work, 100_000),
+            Err(Withheld::MissingInside)
+        );
+
+        // Equal-score later phases must not repair a discontinuous first-best chain.
+        let hits = [hit, Hit { start: 8, ..hit }];
+        let short_parts = [&features[..2], &features[..2]];
+        work = 0;
+        assert_eq!(
+            verify_detail(&reference, &local, &short_parts, &hits, &mut work, 100_000),
+            Err(Withheld::InconsistentTiming)
+        );
     }
 
     #[test]

@@ -75,8 +75,12 @@ quarter sample, and refines the selected block rate by up to 0.01 in steps of
 advance within those duration bounds plus two samples of phase tolerance.
 Overlapping windows cover local samples between placements; a discontinuous
 collection of individually similar fragments does not establish the whole
-interior. This additional evidence deliberately sacrifices transformation recall
-when the short-time waveform cannot be verified.
+interior. Detail correlation is clamped to at most 1.0 and selection uses strict
+improvement. Once a window reaches exactly 1.0, remaining phase/rate refinements
+cannot change its selected placement and stop. Verification still checks every
+subsequent window and the same continuity constraints. Near-perfect correlations
+continue the full search. This additional evidence deliberately sacrifices
+transformation recall when the short-time waveform cannot be verified.
 
 Returned half-open sample intervals trim inward: the start excludes about 152 ms
 from the first placement, and the end stops at the beginning of the final analysis
@@ -107,8 +111,11 @@ bounded local slice for every rate. Approximate worst-case
 feature-bank storage is 120 MiB; a block's candidate list can add roughly 24 MiB.
 The low-pass reference adds up to 7.4 MiB, and the local waveform adds up to
 36.7 MiB. Temporal verification makes long marks more likely to exhaust the
-comparison budget before completion. This is an offline batch experiment, not an
-incremental or low-latency playback path.
+comparison budget before completion. Stopping refinements at an exact maximum
+reduces counted detail pairs without raising the budget or truncating spectral
+uniqueness searches. It offers no guaranteed savings for transformed audio and
+does not reduce feature extraction or feature-bank storage. This is an offline
+batch experiment, not an incremental or low-latency playback path.
 
 ## Synthetic validation
 
@@ -167,6 +174,68 @@ and worker CPU were 4,640 ms and 4,490 ms, versus 4,357 ms and 4,340 ms before;
 worker peak RSS was 20.3 MiB versus 16.9 MiB. These host measurements still fail
 the phone latency proxy. Conservative abstention reduces editorial loss without
 establishing broad replacement recall or real-world safety.
+
+### Exact-maximum refinement replay
+
+Stopping detail refinement at exactly 1.0 restores all ten multi-break cases from
+the 270-case seed-20260405 report within the unchanged shared 20-million budget.
+The release worker used identical generated PCM and the unchanged harness. All
+eight previously resolved intervals remain identical; only the two budget
+abstentions become supported positives. Each returned interval covers at least
+90% of its sponsor span, with zero editorial samples or wrong candidates.
+
+| Case index | Case seed | Previous reported work | Exact-maximum work |
+| --- | ---: | ---: | ---: |
+| 2 | 20469863 | 19,843,098 | 6,859,034 |
+| 29 | 23297546 | 18,987,660 | 6,586,764 |
+| 56 | 26125229 | 19,826,841 | 6,859,929 |
+| 83 | 28952912 | 17,425,235 | 9,215,571 |
+| 110 | 31780595 | 17,642,888 | 6,791,048 |
+| 137 | 34608278 | 20,000,000 (abstain) | 7,062,301 |
+| 164 | 37435961 | 20,000,000 (abstain) | 11,947,751 |
+| 191 | 40263644 | 16,747,734 | 13,142,998 |
+| 218 | 43091327 | 17,679,505 | 9,979,537 |
+| 245 | 45919010 | 19,879,879 | 9,373,895 |
+
+Multi-break sponsor misses fall from 21,428 ms to 5,691 ms; inward trims still
+prevent full sponsor coverage. A targeted 40-case replay also covers every family,
+small-editorial-island indices 43/97, and the existing speed-fast/drift misses at
+34/197. All 40 cases are measured. Predictions outside 137/164 remain identical,
+including abstention on the existing negative controls and the two transformation
+misses. The work-limit control still exhausts exactly ten comparisons and returns
+no interval. Source/binary stability and unchanged quality checks pass for this
+selected set; the complete 270-case gate was not rerun, and its historical misses
+and codec-generation failure above remain recorded.
+
+On the contended host, multi-break worker CPU remains 3.94 to 4.49 seconds and
+request wall time 5.52 to 9.75 seconds. Across the selected 40 cases, p95 request
+wall time is 9,595 ms, p95 worker CPU is 4,420 ms, and peak worker RSS is 19.6 MiB.
+The phone latency proxy still fails. These are actual release-worker observations,
+not an isolated timing comparison: exact-maximum stopping saves comparisons but
+leaves rate-bank feature extraction unchanged. It offers fewer savings when
+correlation remains below exactly 1.0.
+
+Reproduce the multi-break subset with the existing harness:
+
+```sh
+cargo build --locked --release --example p45_worker
+mkdir -p target/alignment-replay
+for index in 2 29 56 83 110 137 164 191 218 245; do
+  python3 experiments/p45_simulation.py --engine alignment \
+    --worker './target/release/examples/p45_worker --engine alignment' \
+    --seed 20260405 --start-index "$index" --cases 1 --long-seconds 60 \
+    --scratch target/alignment-replay --gate report \
+    --output "target/alignment-replay/case-$index.json"
+done
+```
+
+Individual reports intentionally omit other families; `--gate report` only
+collects measurements. Unit tests separately check exact-maximum phase ties,
+subsequent-window rejection, continuity and strict detail-budget exhaustion.
+The integration test repeats a complete match at its exact consumed budget and
+requires abstention with one fewer work unit.
+
+### Historical bounded benchmark
 
 Run `cargo test --locked --release --test alignment -- --ignored --nocapture` for
 the bounded benchmark. An optimized run with a four-second mark measured:
