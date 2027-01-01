@@ -14,6 +14,9 @@ use thiserror::Error;
 use crate::{Manifest, Resolution, Segment, acoustic, client, media, stream};
 pub use client::{EpisodeKey, Identification, PodcastKind, identify};
 
+mod cached;
+pub use cached::{AcousticCache, CacheEvent, CachedAcousticResult};
+
 #[derive(Debug, Error)]
 pub enum Error {
     #[error(transparent)]
@@ -24,6 +27,8 @@ pub enum Error {
     Acoustic(#[from] acoustic::Error),
     #[error(transparent)]
     Media(#[from] media::MediaError),
+    #[error(transparent)]
+    Cache(#[from] crate::cache::Error),
     #[error("local file: {0}")]
     Io(#[from] std::io::Error),
     #[error("playback workflow cancelled")]
@@ -76,6 +81,7 @@ pub enum Event {
     Opened(media::SourceInfo),
     Decoded(media::DecodeProgress),
     Exact(stream::Progress),
+    Cache(CacheEvent),
 }
 
 /// Callbacks contain progress only; cancellation cannot interrupt a blocked read.
@@ -167,11 +173,24 @@ fn decode_into(
     path: impl AsRef<Path>,
     options: &FileOptions,
     context: &mut Context<'_>,
+    consume: impl FnMut(media::PcmBlock<'_>) -> Result<(), Error>,
+) -> Result<media::DecodeSummary, Error> {
+    decode_with(options, context, consume, |callback| {
+        media::decode_file(path, &options.decode, callback)
+    })
+}
+
+fn decode_with(
+    options: &FileOptions,
+    context: &mut Context<'_>,
     mut consume: impl FnMut(media::PcmBlock<'_>) -> Result<(), Error>,
+    decode: impl FnOnce(
+        &mut dyn FnMut(media::DecodeEvent<'_>) -> media::Control,
+    ) -> Result<media::DecodeSummary, media::MediaError>,
 ) -> Result<media::DecodeSummary, Error> {
     context.check()?;
     let mut failure = None;
-    let decoded = media::decode_file(path, &options.decode, |event| {
+    let decoded = decode(&mut |event| {
         let result = context.check().and_then(|()| match event {
             media::DecodeEvent::Samples(block) => consume(block),
             media::DecodeEvent::Opened(source) => context.emit(Event::Opened(source)),
@@ -347,12 +366,12 @@ pub fn mark_acoustic_file(
     context: &mut Context<'_>,
 ) -> Result<acoustic::AnchorDocument, Error> {
     let mut marker = acoustic::Marker::new(start_sample, end_sample, include_inside)?;
-    let mut fingerprinter = acoustic::Fingerprinter::new();
-    decode_into(path, options, context, |block| {
-        marker.push(&fingerprinter.push(block.samples)?)?;
-        Ok(())
-    })?;
-    marker.push(&fingerprinter.finish())?;
+    fingerprint_into(
+        options,
+        context,
+        |chunk| Ok(marker.push(chunk)?),
+        |callback| media::decode_file(path, &options.decode, callback),
+    )?;
     Ok(marker.finish()?)
 }
 
@@ -365,14 +384,33 @@ pub fn resolve_acoustic_file(
     context: &mut Context<'_>,
 ) -> Result<AcousticResult, Error> {
     let mut scanner = acoustic::Scanner::new(document, policy)?;
-    let mut fingerprinter = acoustic::Fingerprinter::new();
-    let summary = decode_into(path, options, context, |block| {
-        scanner.push(&fingerprinter.push(block.samples)?)?;
-        Ok(())
-    })?;
-    scanner.push(&fingerprinter.finish())?;
+    let summary = fingerprint_into(
+        options,
+        context,
+        |chunk| Ok(scanner.push(chunk)?),
+        |callback| media::decode_file(path, &options.decode, callback),
+    )?;
     Ok(AcousticResult {
         resolution: scanner.finish()?,
         decode: summary,
     })
+}
+
+fn fingerprint_into(
+    options: &FileOptions,
+    context: &mut Context<'_>,
+    mut consume: impl FnMut(&acoustic::FingerprintChunk) -> Result<(), Error>,
+    decode: impl FnOnce(
+        &mut dyn FnMut(media::DecodeEvent<'_>) -> media::Control,
+    ) -> Result<media::DecodeSummary, media::MediaError>,
+) -> Result<media::DecodeSummary, Error> {
+    let mut fingerprinter = acoustic::Fingerprinter::new();
+    let summary = decode_with(
+        options,
+        context,
+        |block| consume(&fingerprinter.push(block.samples)?),
+        decode,
+    )?;
+    consume(&fingerprinter.finish())?;
+    Ok(summary)
 }

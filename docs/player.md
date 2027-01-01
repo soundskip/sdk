@@ -153,9 +153,80 @@ audio. Container tables and metadata allocations still depend on the input;
 Symphonia is not a memory sandbox. Apply process limits to untrusted media.
 
 Local acoustic profiles and restored feature caches require trusted provenance:
-validation checks structure, not authenticity. The facade decodes local audio
-rather than trusting remote fingerprints. Persistent cache integration is not
-part of this API.
+validation checks structure, not authenticity. Never import remote fingerprints
+as local source evidence.
+
+## Opt-in acoustic disk cache
+
+`AcousticCache` reuses complete validated fingerprint streams for marking and
+resolution. Existing file functions remain uncached. Choose a dedicated private
+cache directory under an existing trusted parent; [cache.md](cache.md) describes
+permissions, locking, eviction, and storage limits.
+
+```rust,no_run
+# #[cfg(feature = "player")]
+# fn example() -> Result<(), soundskip::player::Error> {
+use soundskip::{
+    acoustic::Policy,
+    cache::{Cache, Limits},
+    player::{AcousticCache, Context, FileOptions},
+};
+
+let mut disk = Cache::open("private-features", Limits::default())?;
+let mut playback = AcousticCache::new(&mut disk);
+let options = FileOptions::default();
+let mut context = Context::default();
+let document = playback.mark_file(
+    "authorized-source.wav", 32_019, 64_043, true, &options, &mut context,
+)?;
+let result = playback.resolve_file(
+    "authorized-source.wav", document, Policy::default(), &options, &mut context,
+)?;
+assert!(result.decode.is_none()); // A hit has no decoder summary.
+println!("{:?}", result.resolution);
+# Ok(())
+# }
+```
+
+Every call reads and hashes the entire regular file into a bounded, immutable
+encoded-byte snapshot. A miss decodes that snapshot through the same decoder and
+fingerprinter as the uncached functions. Replacing the path or changing the open
+file after capture cannot associate different decoded bytes with the cache key.
+Keep the source stable while capturing it: a snapshot is no proof of authenticity
+or of the complete intended recording. The facade rejects file-size changes
+during capture; same-size concurrent edits can produce a mixed snapshot, whose
+exact bytes still determine both its key and decoded features.
+
+The default snapshot cap is 64 MiB, independently of disk-cache budgets. Set
+`AcousticCache::new(&mut disk).with_snapshot_limit(max_bytes)` to choose another
+cap. The facade retains encoded bytes in memory even on hits, never whole-file
+PCM, and writes no audio snapshot to disk. Capture also obeys
+`FileOptions::decode.max_input_bytes`; decoding separately enforces its read and
+reread budget. Larger inputs fail rather than falling back to uncached playback.
+Use the uncached functions for streaming without an encoded snapshot.
+
+Keys include complete content, acoustic/cache versions, and an internal decode
+profile. That profile binds the media/backend revision, OS/architecture,
+extension hint, block size, both decoder limits, and completeness policy.
+Changing these settings can cause a miss even when normalized samples would be
+identical. Maintainers must bump the profile revision when backend or
+normalization semantics change. A permissive completeness assertion or larger
+budget never supplies a hit under stricter settings.
+
+`CachedAcousticResult::decode` is `Some(summary)` after decoding and `None` on a
+hit; `resolution.total_samples` remains available in both cases. Cache events
+report snapshot bytes, provisional replay frame counts, and hit/miss status.
+They contain no paths or candidate intervals. Hits still process the complete
+fingerprint stream for ambiguity and inside evidence. Cache reuse adds no skip
+authorization and triggers no metadata writes or networking.
+
+Both cancellation tokens and callback cancellation apply during capture, decode,
+and replay. The cache's initial validation pass and final publication have no
+callback boundary; cancellation is checked before and after them. Blocked I/O
+remains uninterruptible. A corrupt entry becomes a clean miss before any consumer
+callback. Other cache, decode, or consumer failures are final: the facade returns
+no proposal, discards provisional matcher state, and never retries a second
+decode pipeline. Interrupted writes publish no partial feature stream.
 
 ## Runnable example and checks
 
@@ -164,14 +235,14 @@ standalone workflows without network requests:
 
 ```sh
 cargo run --locked --features player --example player_local
-cargo test --locked --features player --test player
-cargo test --locked --all-features --test player
+cargo test --locked --features player --test player --test player_cache
+cargo test --locked --all-features --test player --test player_cache
 ```
 
 With local FFmpeg available, run the generated AAC/M4A and MP3 checks:
 
 ```sh
-cargo test --locked --all-features --test player -- --ignored
+cargo test --locked --all-features --test player --test player_cache -- --ignored
 ```
 
 Set `SOUNDSKIP_FFMPEG` to select the executable. Tests cover the full local
@@ -179,4 +250,7 @@ mark/decode/resolve path, normalized PCM v1 consistency, AAC priming offsets,
 48 kHz stereo M4A downmixing and resampling, re-encoded exact refusal, default
 acoustic inside checks, truncation after the
 anchors, cancellation, limits, and a real loopback metadata lookup followed by
-withdrawal. The fixtures contain generated noise, not downloaded recordings.
+withdrawal. Cache checks cover hit/reopen reuse, whole-content and decode-profile
+invalidation, snapshot mutation races, corrupt-entry repair, complete-stream
+ambiguity, cancellation, limits, and interrupted publication. The fixtures contain
+generated noise, not downloaded recordings.
