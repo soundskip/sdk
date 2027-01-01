@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Soundskip local Wasm example</title>
+<h1>Soundskip local Wasm example</h1>
+<p>Uses generated noise samples; does not load or play audio.</p>
+<pre id="result"></pre>
+<script type="module">
+  import { createSoundskip } from "../pkg/browser/index.js";
+  import { pcm } from "./synthetic.mjs";
+
+  const result = document.querySelector("#result");
+  try {
+    const response = await fetch("../pkg/browser/wasm/soundskip_web_bg.wasm");
+    if (!response.ok) throw new Error("Wasm code could not be loaded");
+    const api = createSoundskip(await response.arrayBuffer());
+    const key = api.episodeKey(api.podcastKey("guid", "synthetic-podcast"), "synthetic-episode");
+    const audio = pcm(5000);
+    const manifest = api.markPcm(audio, key, 2000, 3000);
+    result.textContent = JSON.stringify(api.resolvePcm(audio, key, JSON.stringify(manifest)), null, 2);
+  } catch (error) {
+    result.textContent = error.message;
+  }
+</script>
+</html>

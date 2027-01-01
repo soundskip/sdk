@@ -50,6 +50,14 @@ build needs neither networking nor a general-purpose decoder.
   a separate local document, never a fallback for a failed v1 lookup or match.
   A [private fingerprint cache](docs/cache.md) lets players reuse local scans.
 
+## Other languages
+
+Build the bindings from this checkout. Each guide includes a runnable consumer:
+
+- [Swift and Kotlin](bindings/mobile/README.md) for local files on Apple and Android platforms
+- [TypeScript and JavaScript](bindings/web/README.md) for WebAssembly in browsers and Node.js
+- [C](bindings/native/README.md) and [Dart](bindings/dart/README.md) for exact PCM and MP3 matching
+
 ## Matching limits
 
 In [2,200 simulations](experiments/results-rust.md), the default acoustic policy

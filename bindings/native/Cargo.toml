@@ -1,0 +1,14 @@
+[package]
+name = "soundskip-native"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "soundskip_native"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+soundskip = { path = "../.." }
+serde_json = "1"

@@ -1,0 +1,7 @@
+[defaults.bindings.kotlin]
+package_name = "org.soundskip.mobile"
+cdylib_name = "soundskip_mobile"
+
+[defaults.bindings.swift]
+module_name = "SoundskipMobile"
+ffi_module_name = "SoundskipMobileFFI"

@@ -1,0 +1,245 @@
+name: Binding consumers
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  ios:
+    name: iOS XCFramework and macOS Swift
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: stable
+      IPHONEOS_DEPLOYMENT_TARGET: '13.0'
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Rust and iOS targets
+        id: rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+          echo "version=$(rustc --version)" >> "$GITHUB_OUTPUT"
+      - name: Cache mobile Cargo dependencies and builds
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git/db
+            bindings/mobile/target
+          key: bindings-ios-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock', 'bindings/mobile/Cargo.lock') }}
+      - name: Install synthetic codec fixture tool
+        run: brew install ffmpeg
+      - name: Test separate Swift consumer on macOS
+        run: bindings/mobile/scripts/smoke-swift.sh
+      - name: Package unsigned device and universal simulator libraries
+        run: bindings/mobile/scripts/package-ios.sh
+      - name: Verify XCFramework slices
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import plistlib
+
+          root = pathlib.Path('bindings/mobile/build/ios/SoundskipMobileFFI.xcframework')
+          with (root / 'Info.plist').open('rb') as stream:
+              libraries = plistlib.load(stream)['AvailableLibraries']
+          slices = {
+              (entry['SupportedPlatform'], entry.get('SupportedPlatformVariant', '')):
+                  set(entry['SupportedArchitectures'])
+              for entry in libraries
+          }
+          assert len(libraries) == 2, libraries
+          assert slices == {
+              ('ios', ''): {'arm64'},
+              ('ios', 'simulator'): {'arm64', 'x86_64'},
+          }, slices
+          for entry in libraries:
+              library = root / entry['LibraryIdentifier'] / entry['LibraryPath']
+              assert library.is_file(), library
+          PY
+
+  android:
+    name: Mobile Rust, Android arm64 and Kotlin/JNA
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      RUSTUP_TOOLCHAIN: stable
+      CARGO_INSTALL_ROOT: ${{ github.workspace }}/.ci-tools
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Rust and Android target
+        id: rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup target add aarch64-linux-android
+          echo "version=$(rustc --version)" >> "$GITHUB_OUTPUT"
+      - name: Cache mobile Cargo dependencies and builds
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git/db
+            bindings/mobile/target
+          key: bindings-android-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock', 'bindings/mobile/Cargo.lock') }}
+      - name: Cache pinned cargo-ndk
+        id: ndk-tool
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .ci-tools
+          key: bindings-cargo-ndk-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-4.1.2
+      - name: Install cargo-ndk from the locked crate
+        if: steps.ndk-tool.outputs.cache-hit != 'true'
+        run: cargo install cargo-ndk --version 4.1.2 --locked
+      - name: Verify hosted Android NDK and JVM tools
+        run: |
+          export PATH="$CARGO_INSTALL_ROOT/bin:$PATH"
+          echo "$CARGO_INSTALL_ROOT/bin" >> "$GITHUB_PATH"
+          # Hosted images include an NDK, but sdkmanager is not on PATH.
+          ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:?Missing hosted Android NDK}}"
+          test -f "$ndk/source.properties"
+          grep '^Pkg.Revision' "$ndk/source.properties"
+          toolchain="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          test -x "$toolchain/llvm-ar"
+          "$toolchain/aarch64-linux-android23-clang" --version
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          cargo ndk --version
+          kotlinc -version
+          kotlin -version
+          java -version
+          javac -version
+          jar --version
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y ffmpeg binutils
+      - name: Download checksum-pinned JNA 5.17.0
+        run: |
+          jar="$RUNNER_TEMP/jna-5.17.0.jar"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://repo.maven.apache.org/maven2/net/java/dev/jna/jna/5.17.0/jna-5.17.0.jar \
+            --output "$jar"
+          echo "b3a9408e7c51e08ef0e3bfcc08f443f6ec0f6191ba8cd7c18d53d2b22e5bdbc0  $jar" | sha256sum --check --strict
+          echo "JNA_JAR=$jar" >> "$GITHUB_ENV"
+      - name: Check mobile Rust and runtime dependency isolation
+        run: bindings/mobile/scripts/check.sh
+      - name: Test separate Kotlin/JNA consumer on Linux
+        run: bindings/mobile/scripts/smoke-kotlin.sh
+      # The packaging script builds three ABIs; CI only needs the arm64 cross-link check.
+      - name: Cross-build Android arm64 library
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/bindings/mobile/target
+        run: |
+          cargo ndk --platform 23 -t arm64-v8a -o bindings/mobile/build/android/jniLibs \
+            build --locked --manifest-path bindings/mobile/Cargo.toml --release --lib
+          library=bindings/mobile/build/android/jniLibs/arm64-v8a/libsoundskip_mobile.so
+          test -s "$library"
+          readelf -h "$library" | grep -E 'Machine:.*AArch64'
+
+  native:
+    name: Native Rust, C and Dart
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up stable Rust
+        id: rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          echo "version=$(rustc --version)" >> "$GITHUB_OUTPUT"
+      - name: Cache native Cargo dependencies and builds
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git/db
+            bindings/native/target
+          key: bindings-native-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock', 'bindings/native/Cargo.lock') }}
+      - name: Set up Dart
+        uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
+        with:
+          sdk: stable
+      - name: Cache Dart package downloads
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ~/.pub-cache
+          key: bindings-dart-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bindings/dart/pubspec.lock') }}
+      - name: Check native Rust and run C consumer
+        run: sh bindings/native/scripts/check.sh
+      - name: Analyze Dart and run FFI consumer and example
+        env:
+          SOUNDSKIP_NATIVE_LIBRARY: ${{ github.workspace }}/bindings/native/target/debug/libsoundskip_native.so
+        run: sh bindings/dart/tool/check.sh
+
+  web:
+    name: Wasm runtime and TypeScript consumers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CARGO_INSTALL_ROOT: ${{ github.workspace }}/.ci-tools
+    defaults:
+      run:
+        working-directory: bindings/web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up pinned Rust toolchain and Wasm target
+        id: rust
+        run: |
+          rustup show
+          echo "version=$(rustc --version)" >> "$GITHUB_OUTPUT"
+      - name: Cache Wasm Cargo dependencies and builds
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git/db
+            bindings/web/target
+          key: bindings-web-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock', 'bindings/web/Cargo.lock', 'bindings/web/rust-toolchain.toml') }}
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: bindings/web/package-lock.json
+      - name: Cache pinned wasm-bindgen CLI
+        id: wasm-tool
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .ci-tools
+          key: bindings-wasm-bindgen-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-0.2.108
+      - name: Install wasm-bindgen from the locked crate
+        if: steps.wasm-tool.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version 0.2.108 --locked
+      - name: Check Wasm build, actual runtime, TypeScript and example
+        run: |
+          export PATH="$CARGO_INSTALL_ROOT/bin:$PATH"
+          sh scripts/check.sh
+      - name: Run the browser example in Chrome
+        run: |
+          python3 - <<'PY'
+          import http.server
+          import subprocess
+          import threading
+
+          with http.server.ThreadingHTTPServer(("127.0.0.1", 0), http.server.SimpleHTTPRequestHandler) as server:
+              threading.Thread(target=server.serve_forever, daemon=True).start()
+              page = f"http://127.0.0.1:{server.server_port}/examples/browser.html"
+              dom = subprocess.check_output([
+                  "google-chrome", "--headless", "--disable-background-networking",
+                  "--virtual-time-budget=10000", "--dump-dom", page,
+              ], timeout=45, text=True)
+              assert '"startMs": 2000' in dom and '"endMs": 3000' in dom, dom
+          PY

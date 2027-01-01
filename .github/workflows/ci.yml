@@ -79,9 +79,12 @@ jobs:
           path: target/simulation.json
           retention-days: 14
 
+  bindings:
+    uses: ./.github/workflows/bindings.yml
+
   check:
     if: always()
-    needs: [rust, cache-windows, simulations]
+    needs: [rust, cache-windows, simulations, bindings]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
