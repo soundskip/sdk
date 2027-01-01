@@ -170,8 +170,10 @@ for comparable memory results.
 The phone proxy requires p95 request wall and worker CPU at most 2,000 ms and
 worker peak RSS at most 128 MiB. It is a fixed budget comparison on the measured
 host, not a phone measurement. Whole-episode memory, worst latency and long-case
-rows remain available even when p95 passes. Alignment work counts describe
-feature comparisons, not feature extraction or elapsed CPU. Every completed,
+rows remain available even when p95 passes. Alignment work counts include
+spectral comparisons and detail sample pairs, not feature extraction or elapsed
+CPU. If a complete detail window would exceed the remaining budget, alignment
+withholds and reports the entire budget as spent. Every completed,
 non-error alignment response must report a nonnegative integer work count at
 most its input budget; missing or malformed counts are errors. Incomplete input
 and API rejections can omit work. Reported work
