@@ -137,6 +137,22 @@ fn duplicate_sources_and_reference_linked_labels_do_not_raise_confidence() {
 }
 
 #[test]
+fn distinct_edge_windows_are_not_deduplicated_by_the_baseline_document() {
+    let source = noise(123, 96_000);
+    let mut changed = source.clone();
+    changed[32_032..32_064].copy_from_slice(&noise(456, 32));
+    let refs = [(&source, "a"), (&changed, "b")]
+        .into_iter()
+        .map(|(samples, id)| {
+            Reference::from_samples("source-a", id, samples, 32_032, 64_032).unwrap()
+        })
+        .collect();
+    let profile =
+        Profile::new(vec![BreakProfile::new("break-a", refs, support()).unwrap()]).unwrap();
+    assert_eq!(profile.verify(&source).unwrap().decisions[0].local.len(), 2);
+}
+
+#[test]
 fn editorial_disagreement_and_source_conflicts_withhold() {
     let source = noise(123, 96_000);
     for extra in [
@@ -182,6 +198,29 @@ fn unknown_fill_and_short_editorial_replacement_never_become_candidates() {
         assert_eq!(d.level, Level::Withhold, "{d:?}");
         assert!(d.candidate.is_none());
         assert!(d.reasons.contains(&Reason::NoCompleteKnownVariant));
+    }
+}
+
+#[test]
+fn brief_editorial_islands_never_produce_even_review_candidates() {
+    for seed in [123, 54_321] {
+        let source = noise(seed, 96_000);
+        for votes in [support(), vec![]] {
+            let profile = profile(&source, votes);
+            for width in [160, 320, 3_200] {
+                for offset in [0, 1, 31, 63, 512, 8_021, 16_000, END - START - width] {
+                    let mut listener = source.clone();
+                    let start = START + offset;
+                    listener[start..start + width].copy_from_slice(&noise(seed + 777, width));
+                    let out = profile.verify(&listener).unwrap();
+                    assert!(
+                        out.decisions[0].candidate.is_none(),
+                        "seed={seed} width={width} offset={offset}: {out:?}"
+                    );
+                    assert_eq!(out.decisions[0].level, Level::Withhold);
+                }
+            }
+        }
     }
 }
 
@@ -234,6 +273,56 @@ fn complete_multi_ad_variant_rejects_reordering_and_unknown_residual_audio() {
     for listener in [reordered, inserted] {
         let out = profile.verify(&listener).unwrap();
         assert_eq!(out.decisions[0].level, Level::Withhold, "{out:?}");
+    }
+}
+
+#[test]
+fn multi_break_alternatives_require_supported_boundaries_without_merging() {
+    for delta in [32, 64, 160, 8_000] {
+        let first = noise(123, 148_000);
+        let mut second = first[..START].to_vec();
+        second.extend(noise(456, END - START + delta));
+        second.extend_from_slice(&first[END..]);
+        let mut breaks = Vec::new();
+        for (id, start, end) in [("first", START, END), ("second", 84_000, 116_000)] {
+            let mut refs = Vec::new();
+            for (variant, samples, shift) in [("a", &first, 0), ("b", &second, delta)] {
+                let shift = if start == START { 0 } else { shift };
+                let end_shift = if end == END && variant == "b" {
+                    delta
+                } else {
+                    shift
+                };
+                refs.push(
+                    Reference::from_samples(
+                        "source-a",
+                        variant,
+                        samples,
+                        (start + shift) as u64,
+                        (end + end_shift) as u64,
+                    )
+                    .unwrap(),
+                );
+            }
+            breaks.push(BreakProfile::new(id, refs, support()).unwrap());
+        }
+        let profile = Profile::new(breaks).unwrap();
+        for (samples, shift) in [(&first, 0), (&second, delta)] {
+            let out = profile.verify(samples).unwrap();
+            for (i, d) in out.decisions.iter().enumerate() {
+                assert_eq!(d.level, Level::StrongCandidate, "delta={delta}: {out:?}");
+                let interval = &d.candidate.as_ref().unwrap().interval;
+                let (start, end) = if i == 0 {
+                    (START, END + shift)
+                } else {
+                    (84_000 + shift, 116_000 + shift)
+                };
+                assert_eq!(
+                    (interval.start_sample, interval.end_sample),
+                    (start as u64, end as u64)
+                );
+            }
+        }
     }
 }
 

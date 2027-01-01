@@ -54,6 +54,7 @@ pub struct Reference {
     source_id: String,
     variant_id: String,
     document: AnchorDocument,
+    guard: acoustic::VariantGuard,
 }
 
 impl Reference {
@@ -91,6 +92,7 @@ pub struct ReferenceMarker {
     source_id: String,
     variant_id: String,
     marker: acoustic::Marker,
+    guard: acoustic::VariantGuardMarker,
     failed: bool,
 }
 
@@ -110,6 +112,7 @@ impl ReferenceMarker {
             source_id: source_id.into(),
             variant_id: variant_id.into(),
             marker: acoustic::Marker::new(start_sample, end_sample, true)?,
+            guard: acoustic::VariantGuardMarker::new(start_sample, end_sample),
             failed: false,
         })
     }
@@ -121,6 +124,9 @@ impl ReferenceMarker {
             bounded_chunk(chunk).and_then(|()| self.marker.push(chunk).map_err(Error::from))
         };
         self.failed |= result.is_err();
+        if result.is_ok() {
+            self.guard.push(chunk);
+        }
         result
     }
 
@@ -132,6 +138,7 @@ impl ReferenceMarker {
             source_id: self.source_id,
             variant_id: self.variant_id,
             document: self.marker.finish()?,
+            guard: self.guard.finish()?,
         })
     }
 }
@@ -177,7 +184,11 @@ impl BreakProfile {
         let mut seen = BTreeSet::new();
         let mut unique = Vec::new();
         for reference in references {
-            let key = (reference.source_id.clone(), reference.document.to_json()?);
+            let key = (
+                reference.source_id.clone(),
+                reference.document.to_json()?,
+                serde_json::to_string(&reference.guard).map_err(acoustic::Error::from)?,
+            );
             if seen.insert(key) {
                 unique.push(reference);
             }
@@ -220,9 +231,9 @@ impl Profile {
                 references.push((
                     reference.source_id.clone(),
                     reference.variant_id.clone(),
-                    acoustic::Scanner::new(
+                    acoustic::Scanner::new_variant(
                         reference.document.clone(),
-                        acoustic::Policy::default(),
+                        reference.guard.clone(),
                     )?,
                 ));
             }
