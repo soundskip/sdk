@@ -1,0 +1,142 @@
+# Independent P4.5 simulation
+
+`p45_simulation.py` evaluates complete known fills, labeled alternatives and
+explicit approximate alignment through a separate Rust worker. It keeps
+`simulation.py`, its tests, its worker and all prior results unchanged. The prior
+broad replacement target remains **FAILED: 400/600** easy cases. Its separate
+known-inside smoke result remains 14/14. This suite does not rerun or replace
+those outcomes.
+
+Everything is seeded nonmusical noise. No podcast corpus, network service,
+provider adapter, listener history or real recording is needed. Results describe
+constructed cases, not real-world accuracy. Neither engine authorizes skipping.
+
+## Run
+
+Use Rust stable, Python 3.11+ and local FFmpeg with `libmp3lame`. Run from the SDK
+checkout containing both `variants` and `alignment` modules:
+
+```sh
+cargo build --offline --locked --release --example p45_worker
+cargo test --offline --locked --example p45_worker
+python3 -m unittest discover -s experiments -p 'test_p45_simulation.py'
+mkdir -p target/p45-scratch
+python3 experiments/p45_simulation.py --engine variants \
+  --worker './target/release/examples/p45_worker --engine variants' \
+  --cases 6 --gate smoke --scratch target/p45-scratch \
+  --output target/p45-variants-ci.json
+```
+
+The six-case CI gate checks known original, known alternative, multiple breaks,
+complete adjacent ads, separately marked adjacent ads and gain. It requires all
+requested measurements, zero wrong candidates, zero editorial loss, unchanged
+sources/worker and at least 95% safe-positive recall in each requested supported
+control family. An always-abstaining control fails. This bounded CI gate does
+not claim full-family coverage or that the broad replacement target passes.
+
+The full smoke profile requests one case from every family, including codec and
+60-second long input. Run each engine explicitly; there is no fallback:
+
+```sh
+python3 experiments/p45_simulation.py --engine variants --ffmpeg \
+  --worker './target/release/examples/p45_worker --engine variants' \
+  --scratch target/p45-scratch --output target/p45-variants-smoke.json
+python3 experiments/p45_simulation.py --engine alignment --ffmpeg \
+  --worker './target/release/examples/p45_worker --engine alignment' \
+  --scratch target/p45-scratch --output target/p45-alignment-smoke.json
+```
+
+`--profile comprehensive` requests 540 cases, 20 per family. Its first long case
+is one hour; subsequent long cases are 60 seconds. Long input has repeated
+unrelated editorial padding and a unique marked transition. `--seed`,
+`--start-index`, `--cases` and `--long-seconds` reproduce individual cases or
+contiguous shards. A partial shard cannot pass the full-family gate. Long input
+outside a library's supported bounds remains an error row; it is not silently
+shortened or retried through another engine.
+
+## Construction and separation
+
+The generator builds two independent complete known-fill references and source
+votes before selecting or transforming local audio. Known alternatives appear
+in the profile. A genuinely unseen sponsor fill is independently generated and
+never inserted into that profile. Editorial substitution changes both PCM and
+construction labels; editorial islands split the sponsor truth around the
+replacement. Labels model independently established provenance, not automatic
+independence verification.
+
+Families cover known originals and variable-length alternatives, multiple
+breaks, complete and separately marked back-to-back ads, gain, fixed slow/fast
+speed changes, nonlinear drift, one-sided intro/outro, inside-only context,
+independent 64/96 kb/s MP3 round trips, late listener duplicates, alternatives at
+conflicting intervals, 400 ms and 20 ms editorial islands, unseen fills, editorial
+replacement, disagreeing votes, duplicate votes, single votes, absent slots,
+incomplete input, unrelated audio, work exhaustion and long input. Marks are
+3.2-4.4 seconds, with 2.6-3.2 seconds of ordinary outside context. These marks
+meet the approximate API's predeclared minimum inside duration; they do not
+redefine the older short-fill benchmark.
+
+Speed uses linear interpolation at ratios 0.973/1.027. Nonlinear drift uses a
+monotone source-clock curve with coefficient 0.025. Truth comes from inverting
+that construction curve, never from matcher endpoints. Codec round trips must
+preserve decoded sample count or the row is an error. Missing `--ffmpeg` leaves
+codec rows `not-run` and fails full measurement coverage.
+
+The worker receives opaque reference/local paths, known reference marks and
+source votes, explicit context/work options and input completeness. It receives
+no truth, seed, family, expected outcome or listener labels. Sample positions are
+integer half-open mono 8 kHz decoded-PCM coordinates. The new transport is local
+JSONL schema 45, not a protocol change. It rejects unknown fields and oversized
+requests, finalizes only complete input and remains usable after invalid lines.
+Diagnostics omit local paths.
+
+For variants, `predicted` contains only `StrongCandidate` intervals. Review-only
+candidates and withholding reasons remain visible in evidence. Disagreement,
+single-source and duplicated-source votes must not produce strong candidates.
+For alignment, `predicted` contains acoustic interiors only; community votes are
+not evaluated. Each known alternative is searched explicitly. Different
+intervals for one break withhold that break, and overlapping break interiors
+withhold the request. A shared work budget bounds all searches. This aggregation
+is benchmark adapter behavior, not a new library matching algorithm.
+
+## Metrics and gates
+
+Rows retain sponsor hit/miss samples, editorial-loss samples, wrong candidates,
+ordered one-to-one boundary errors, unmatched intervals, status, reasons,
+evidence, work and logical PCM bytes. A wrong candidate overlaps any editorial
+sample. Alignment's inward-trimmed evidence can produce a safe positive while
+still missing sponsor samples; `fullSponsor` and `safePositive` remain separate.
+The known control gate requires at least 95% safe positives independently for
+known original, known alternative, multi-break, complete adjacent ads, gain and
+re-encoding. Full sponsor coverage is never implied by that gate.
+
+The full gate requires all families measured, every requested row measured,
+zero errors, zero editorial loss, zero wrong/forbidden candidates, the known
+control recall gate and unchanged source/worker digests. Unsupported edge inputs
+and library bounds remain visible errors and can make that gate fail. The
+`safety` gate checks only measured-row safety/source stability; `smoke` adds the
+requested known controls; `report` saves failures but exits successfully. The
+`phone` gate requires the full gate plus the budget checks below. Reports always
+retain all checks regardless of exit policy.
+
+`resolveMs` includes scratch WAV writes, transport, reference marking and local
+matching. `workerWallMs` measures only the Rust request. Linux worker CPU uses
+`/proc/self/stat` ticks and `getconf CLK_TCK`; short requests have tick-sized
+quantization. CPU is missing rather than invented when unavailable. Worker RSS
+uses Linux `VmHWM`, a cumulative high-water mark across the persistent process.
+Parent RSS is reported separately; it includes Python, fixture construction and
+all PCM references. It is not native matcher memory. Codec/generation time is
+separate from resolution but included in total wall time. Run fresh processes
+for comparable memory results.
+
+The phone proxy requires p95 request wall and worker CPU at most 2,000 ms and
+worker peak RSS at most 128 MiB. It is a fixed budget comparison on the measured
+host, not a phone measurement. Whole-episode memory, worst latency and long-case
+rows remain available even when p95 passes. Alignment work counts describe
+feature comparisons, not feature extraction or elapsed CPU.
+
+Each report records generator/library/worker source digests, binary digest,
+Python/codec versions, seed, command, per-case PCM hashes and source stability.
+Source snapshots must be kept fixed throughout a run. Errors stay errors; no
+failed matcher result becomes an abstention. Output files and generated media
+belong in local scratch or `target/`, never in the repository. Committed result
+summaries must identify their source snapshot or integrated commits.
