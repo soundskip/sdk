@@ -1,4 +1,8 @@
-//! Local exact-anchor matching for experimental Soundskip v0 and v1.
+//! Local podcast matching for experimental Soundskip v0 and v1.
+//!
+//! Use [`stream`] for incremental exact matching. The separate [`acoustic`] profile
+//! checks for known audio inside a break by default. Neither method authorizes a skip.
+//! Enable the `player` feature for file decoding, progress and metadata lookup.
 
 pub mod acoustic;
 pub mod cache;
