@@ -241,7 +241,7 @@ class Worker(simulation.Worker):
         return json.loads(line, object_pairs_hook=benchmark.unique_object, parse_constant=benchmark.reject_constant)
 
 
-def validate(result, case):
+def validate(result, case, engine):
     if not isinstance(result, dict) or result.get("status") not in {"resolved", "abstain", "error"}:
         raise ValueError("invalid worker status")
     predicted = result.get("predicted")
@@ -252,7 +252,19 @@ def validate(result, case):
         value = result.get(name)
         if value is not None and (type(value) not in {int, float} or not math.isfinite(value) or value < 0):
             raise ValueError("invalid resource measurement")
+    if engine == "alignment":
+        work = result.get("work")
+        if "work" in result or (case.complete and result["status"] != "error"):
+            if type(work) is not int or work < 0:
+                raise ValueError("invalid or missing alignment comparison work")
     return result
+
+
+def alignment_work_within_budget(row):
+    if "work" not in row:
+        return row["status"] == "error" or not row.get("inputComplete", True)
+    work, budget = row["work"], row.get("maxWork")
+    return type(work) is int and type(budget) is int and 0 <= work <= budget
 
 
 def score(case, result, engine):
@@ -277,7 +289,8 @@ def score(case, result, engine):
             "editorialLossSamples": loss,
             "wrongCandidates": sum(any(benchmark.overlap(p, e) for e in editorial) for p in predicted),
             "unexpectedCandidate": bool(predicted) and (case.family in NO_CANDIDATE or
-                                                       (engine == "variants" and case.family in NO_STRONG)),
+                                                       (engine == "variants" and case.family in NO_STRONG) or
+                                                       (engine == "alignment" and case.family == "work-limit")),
             "fullSponsor": full_sponsor, "supportedPositive": supported_positive,
             "safePositive": bool(hit) and loss == 0,
             "boundaryErrorsSamples": [[predicted[pi][0] - case.sponsor[ti][0],
@@ -331,12 +344,15 @@ def summarize(rows, engine, requested, rss_bytes):
               "allFamiliesMeasured": all(families[f]["measured"] > 0 for f in FAMILIES),
               "zeroEditorialLoss": not any(r.get("editorialLossSamples", 0) for r in rows),
               "zeroWrongCandidates": not any(r.get("wrongCandidates", 0) or r.get("unexpectedCandidate", False) for r in rows),
-              "supportedKnownPositive": all(controls.values())}
+              "supportedKnownPositive": all(controls.values()),
+              "alignmentWorkWithinBudget": engine != "alignment" or all(
+                  alignment_work_within_budget(r) for r in rows if r["status"] != "not-run")}
     accounted = [r for r in rows if (r["status"] in {"resolved", "abstain"} and
                                     not r.get("expectedIneligibleReason")) or expected_rejection(r)]
     ci_checks = {"allRequestedAccounted": len(accounted) == requested,
                  "allFamiliesAccounted": all(families[f]["requested"] > 0 for f in FAMILIES),
-                 **{key: checks[key] for key in ("zeroEditorialLoss", "zeroWrongCandidates", "supportedKnownPositive")}}
+                 **{key: checks[key] for key in ("zeroEditorialLoss", "zeroWrongCandidates", "supportedKnownPositive",
+                                                "alignmentWorkWithinBudget")}}
     phone = {"p95WallUnder2000ms": bool(wall) and simulation.percentile(wall, .95) <= 2000,
              "p95CpuUnder2000ms": bool(cpu) and simulation.percentile(cpu, .95) <= 2000,
              "workerRssUnder128MiB": rss_bytes is not None and rss_bytes <= 128 * 1024 * 1024}
@@ -382,7 +398,8 @@ def run(args):
                 case = None
                 try:
                     case = make_case(index, args.seed, args.long_seconds if index == FAMILIES.index("long") else min(args.long_seconds, 60))
-                    row["expectedIneligibleReason"] = expected_ineligibility(case, args.engine)
+                    row.update(expectedIneligibleReason=expected_ineligibility(case, args.engine),
+                               maxWork=case.max_work, inputComplete=case.complete)
                     if family == "reencode" and not args.ffmpeg:
                         row.update(status="not-run", reason="codec measurement requires --ffmpeg",
                                    **score(case, {"predicted": []}, args.engine))
@@ -396,11 +413,17 @@ def run(args):
                                logicalPcmBytes=2 * (len(case.local) + sum(len(r.samples) for refs in case.references for r in refs)),
                                generationMs=(time.perf_counter() - generation) * 1000)
                     resolving = time.perf_counter()
-                    result = worker.resolve_case(case) if worker else {"status": "abstain", "predicted": [], "reason": "metric control"}
-                    result = validate(result, case)
+                    if worker:
+                        result = worker.resolve_case(case)
+                    else:
+                        result = {"status": "abstain", "predicted": [], "reason": "metric control"}
+                        if args.engine == "alignment":
+                            result["work"] = 0
+                    result = validate(result, case, args.engine)
                     if worker and result.get("engine") != args.engine:
                         raise ValueError("worker engine differs from requested evaluation engine")
-                    row.update(result, resolveMs=(time.perf_counter() - resolving) * 1000)
+                    row.update(result, resolveMs=(time.perf_counter() - resolving) * 1000,
+                               maxWork=case.max_work, inputComplete=case.complete)
                     row.update(score(case, result, args.engine))
                     if result.get("workerPeakRssBytes") is not None:
                         peak = max(peak or 0, result["workerPeakRssBytes"])
@@ -455,7 +478,8 @@ def main():
     args.scratch.mkdir(parents=True, exist_ok=True)
     report = run(args)
     summary = report["summary"]
-    safety = all(summary["checks"][key] for key in ("zeroEditorialLoss", "zeroWrongCandidates", "allRequestedMeasured", "unchangedSourcesAndWorker"))
+    safety = all(summary["checks"][key] for key in ("zeroEditorialLoss", "zeroWrongCandidates", "allRequestedMeasured",
+                                                  "alignmentWorkWithinBudget", "unchangedSourcesAndWorker"))
     passed = args.gate == "report" or (safety if args.gate in {"safety", "smoke"} else summary["passed"])
     if args.gate == "smoke":
         controls = [v for f, v in summary["byFamily"].items() if f in CONTROL and v["requested"]]

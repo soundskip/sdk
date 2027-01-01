@@ -19,7 +19,8 @@ checkout containing both `variants` and `alignment` modules:
 ```sh
 cargo build --offline --locked --release --example p45_worker
 cargo test --offline --locked --example p45_worker
-python3 -m unittest discover -s experiments -p 'test_p45_simulation.py'
+SOUNDSKIP_P45_WORKER="$PWD/target/release/examples/p45_worker" \
+  python3 -m unittest discover -s experiments -p 'test_p45_simulation.py'
 mkdir -p target/p45-scratch
 python3 experiments/p45_ci.py \
   --worker target/release/examples/p45_worker \
@@ -130,8 +131,9 @@ is benchmark adapter behavior, not a new library matching algorithm.
 
 Rows retain sponsor hit/miss samples, editorial-loss samples, wrong candidates,
 ordered one-to-one boundary errors, unmatched intervals, status, reasons,
-evidence, work and logical PCM bytes. A wrong candidate overlaps any editorial
-sample. Alignment's inward-trimmed evidence can produce a safe positive while
+evidence, reported comparison `work`, requested `maxWork` and logical PCM bytes.
+A wrong candidate overlaps any editorial sample. Alignment's inward-trimmed
+evidence can produce a safe positive while
 still missing sponsor samples; `fullSponsor` and `safePositive` remain separate.
 A supported positive requires full sponsor coverage for variants, or at least
 90% coverage of every truth interval for alignment, always with zero editorial
@@ -141,11 +143,12 @@ adjacent ads, gain and re-encoding. A hit on just one break cannot pass a
 multi-break control. Alignment's gate never implies full sponsor coverage.
 
 The full gate requires all families measured, every requested row measured,
-zero errors, zero editorial loss, zero wrong/forbidden candidates, the known
-control recall gate and unchanged source/worker digests. Unsupported edge inputs
-and library bounds remain visible errors and can make that gate fail. The
-`safety` gate checks only measured-row safety/source stability; `smoke` adds the
-requested known controls; `ci` scores every family and permits only the explicit
+zero errors, zero editorial loss, zero wrong/forbidden candidates, alignment
+comparison work within the requested budget, the known control recall gate and
+unchanged source/worker digests. Unsupported edge inputs and library bounds remain
+visible errors and can make that gate fail. The `safety` gate checks measured-row
+safety, alignment work budgets and source stability; `smoke` adds the requested
+known controls; `ci` scores every family and permits only the explicit
 expected API rejections described above; `report` saves failures but exits successfully. The
 `phone` gate requires the full gate plus the budget checks below. Reports always
 retain all checks regardless of exit policy.
@@ -164,8 +167,20 @@ The phone proxy requires p95 request wall and worker CPU at most 2,000 ms and
 worker peak RSS at most 128 MiB. It is a fixed budget comparison on the measured
 host, not a phone measurement. Whole-episode memory, worst latency and long-case
 rows remain available even when p95 passes. Alignment work counts describe
-feature comparisons, not feature extraction or elapsed CPU. The work-limit
-family applies to alignment; variants has no caller-settable comparison budget.
+feature comparisons, not feature extraction or elapsed CPU. Every completed,
+non-error alignment response must report a nonnegative integer work count at
+most its input budget; missing or malformed counts are errors. Incomplete input
+and API rejections can omit work. Reported work
+must stay within budget even when the worker abstains. The deliberately exhausted
+`work-limit` family has a budget of 10 and must return no candidates. Full, CI,
+safety, smoke and phone gates enforce these bounds; `report` retains failures
+while exiting successfully. Variants has no caller-settable comparison budget
+and is exempt from these alignment-only checks.
+
+The Python tests include simulated candidate/overrun negatives and both profile
+defaults without running long fixtures. Setting `SOUNDSKIP_P45_WORKER` to a trusted
+built executable also checks real alignment exhaustion and a known-positive
+control. Without it, only that worker integration test is skipped.
 
 Each report records generator/library/worker source digests, binary digest,
 Python/codec versions, seed, command, per-case PCM hashes and source stability.
