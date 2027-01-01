@@ -24,6 +24,9 @@ impl From<player::Error> for MobileError {
             }
             player::Error::UnverifiedCompletion => Self::UnverifiedCompletion,
             player::Error::Acoustic(error) => acoustic_error(error),
+            player::Error::Cache(error) => Self::Io {
+                detail: error.to_string(),
+            },
             player::Error::Client(error) => Self::InvalidInput {
                 detail: error.to_string(),
             },
@@ -397,8 +400,10 @@ impl LocalPlayback {
                     audio_units: value.audio_units,
                     windows_hashed: value.windows_hashed,
                 },
-                // This adapter has no transport; retaining a fail-closed arm prevents future network work here.
-                player::Event::Network(_) => return ControlFlow::Break(()),
+                // LocalPlayback opts into neither network access nor persistent storage.
+                player::Event::Network(_) | player::Event::Cache(_) => {
+                    return ControlFlow::Break(());
+                }
             };
             if observer
                 .as_ref()
