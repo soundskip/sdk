@@ -1,0 +1,121 @@
+# Independent P4.5 results
+
+The independent seed-20260405 smoke run found a **20 ms editorial-loss strong
+candidate in variants** and a **missing second known break**. Alignment covered
+its supported known controls conservatively without editorial loss in this smoke,
+but failed the fixed phone latency proxy. The older broad replacement target
+remains **FAILED, 400/600**; its separate known-inside smoke remains 14/14. Neither
+historical outcome was rerun or replaced here.
+
+## Source and checks
+
+Host: Linux aarch64, four logical CPUs, Python 3.11.18 and FFmpeg 9.0.2.
+Measurements use a fixed archive of integrated SDK commit
+`119d9da2d24c3862281a661d80593f65de965f90`, with the additive benchmark worker and
+runner. No library code, thresholds, seed or fixture construction changed during
+the runs. All source/binary stability checks passed. Rust release worker build,
+two worker protocol tests and example Clippy with warnings denied passed.
+Python checks passed 51 tests, with four existing skips; 15 belong to the new
+construction/metric suite.
+
+An evaluator audit caught a gate bug before CI wiring: any safe hit originally
+counted as a positive even when another known break was entirely missed. The
+corrected gate requires full sponsor coverage for variants and at least 90% of
+every truth interval for alignment. A regression test covers partial multi-break
+hits. The raw rows and predictions are unchanged. Original reports remain in
+local scratch; separate `*-corrected.json` reports record the scoring correction
+and evaluator digest. All quality results below use the corrected gate. The
+initial narrow CI PASS is withdrawn.
+
+Reproduce the smoke using [p45-simulation.md](p45-simulation.md). The six-case
+`--cases 6 --gate smoke` command is a fast **RED** guard on this SDK commit,
+because the known multi-break case is incomplete. Do not weaken that gate or
+remove the case to claim that P4.5 coverage passes. Unit/protocol checks pass;
+this recall guard identifies a separate limitation.
+
+## Smoke outcomes
+
+| Measurement | Variants | Alignment |
+| --- | ---: | ---: |
+| Requested / measured | 27 / 24 | 27 / 27 |
+| Resolved / abstain / error | 10 / 14 / 3 | 17 / 10 / 0 |
+| Strong/acoustic wrong candidates | 1 | 0 |
+| Editorial loss | 20 ms | 0 ms |
+| Sponsor missed | 65,155.5 ms | 38,394.75 ms |
+| Corrected full quality gate | **FAILED** | **PASSED** |
+| p50 / p95 request wall | 81.1 / 227.5 ms | 1,269.8 / 4,331.0 ms |
+| Worst request wall | 476.8 ms | 7,748.0 ms |
+| p95 worker CPU | 220 ms | 4,320 ms |
+| Worker peak RSS | 3.56 MiB | 16.61 MiB |
+| Parent peak RSS | 30.12 MiB | 29.61 MiB |
+| Phone budget proxy | Passed resource checks only | **FAILED latency** |
+
+Resource checks do not override safety/coverage failure. The phone gate requires
+both quality and resource checks, so neither engine passes that combined gate.
+These are host measurements, not measurements on a phone. Rust CPU uses Linux
+ticks; worker RSS is a persistent-process high-water mark. Python generation and
+codec costs are excluded from request timing but included in run wall time.
+
+### Coverage and safety details
+
+- Known original, unequal-length known alternate, complete adjacent ads, gain
+  and independently encoded fills resolved safely in both engines. The unseen
+  fill was never present in the reference profile and withheld in both. This is
+  known-fill coverage, not replacement-ad classification.
+- Multi-break index 2 has sponsor intervals `[24000,58720)` and
+  `[78720,110240)`. Variants returned only the first, missing 31,520 samples
+  (3,940 ms). Both second-break references recognized the same known material,
+  but proposed `[78752,110272)` and `[78720,110240)`. Exact disagreement
+  withholding prevented a 32-sample editorial overrun and lost the entire
+  second break. The gate counts that loss; it is not a successful multi-break
+  control. Alignment matched both, trimming 4,540 sponsor samples inward.
+- Small editorial-island index 16 replaces `[35120,35280)` with independently
+  generated editorial noise. Variants proposed `[21120,49120)` as
+  `StrongCandidate`, covering all 160 editorial samples. The complete marked
+  inside consistency check did not detect this 20 ms edit. Alignment withheld.
+  Both engines withheld the 400 ms island and full editorial replacement.
+- Variants raw per-reference editorial overlap totaled 24 ms, including the
+  suppressed 4 ms second-break disagreement. Strong-candidate editorial loss
+  was 20 ms. Reference totals can count duplicate proposals more than once.
+- Variants intro, outro and inside-only references produced explicit API errors
+  for missing source context. They remain errors, not abstentions. Alignment
+  resolved these with explicit `AtLeastOne` or `InsideOnly` options. Both engines
+  withheld incomplete input before finalization.
+- Alignment resolved slow/fast interpolation and nonlinear drift in this smoke;
+  variants withheld. Approximate interiors miss roughly 280-300 ms per known
+  interval. Full sponsor coverage is not claimed by alignment's positive gate.
+- Duplicate listener and alternatives at inconsistent listener locations
+  withheld in both. Disagreeing/duplicate/single-source votes produced no
+  variants strong candidates. Alignment returned acoustic evidence for those
+  known sounds without evaluating community votes; it does not classify them
+  as sponsors or authorize a skip.
+- Alignment exhausted the explicit 10-comparison request budget without a
+  candidate, but still used about 641 ms wall / 630 ms CPU for bounded feature
+  extraction. A comparison cap is not a CPU budget. Variants has no caller-set
+  comparison budget.
+- The 60-second long case resolved in both: variants 477 ms request wall,
+  alignment 7,748 ms. Alignment multi-break and separately marked adjacent ads
+  also exceeded the fixed 2-second request target. No latency target changed.
+
+## Provenance
+
+Smoke worker binary SHA-256:
+`5116af21b54cc8bfbd90d1da1c0048deaa11f68faa2ad08e16a9b608a7cfaef2`.
+Library source hashes in every report:
+
+- `src/variants.rs`:
+  `ab76c11f0f1b0d99752b6cd40e3954d6770d53788b7830cba7de40dda3af18fe`
+- `src/alignment.rs`:
+  `549506871a4cad0e2c17a3fe30369f3c5f74ffd74f3cd40e293485cb99a065bb`
+
+Reports include every per-case PCM hash, truth interval, prediction, abstention,
+error, sample loss, source digest, command and tool version. They remain local
+simulation artifacts; no dataset, generated audio or binary is committed.
+
+## Follow-up
+
+Keep the tiny-edit strong-candidate failure visible before expanding any caller
+policy. Exact alternative-boundary agreement deliberately favors safety but
+reduces multi-break recall; this benchmark does not relax it. Alignment needs
+substantial latency reduction for the fixed phone proxy, and its 600-second
+input bound must remain explicit. All results are synthetic and local-only.
