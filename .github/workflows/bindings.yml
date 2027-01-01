@@ -100,15 +100,26 @@ jobs:
       - name: Install cargo-ndk from the locked crate
         if: steps.ndk-tool.outputs.cache-hit != 'true'
         run: cargo install cargo-ndk --version 4.1.2 --locked
-      - name: Set up NDK r27c and hosted JVM tools
+      - name: Verify hosted Android NDK and JVM tools
         run: |
+          export PATH="$CARGO_INSTALL_ROOT/bin:$PATH"
           echo "$CARGO_INSTALL_ROOT/bin" >> "$GITHUB_PATH"
-          sdkmanager 'ndk;27.2.12479018'
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          # Hosted images include an NDK, but sdkmanager is not on PATH.
+          ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:?Missing hosted Android NDK}}"
+          test -f "$ndk/source.properties"
+          grep '^Pkg.Revision' "$ndk/source.properties"
+          toolchain="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          test -x "$toolchain/llvm-ar"
+          "$toolchain/aarch64-linux-android23-clang" --version
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          cargo ndk --version
           kotlinc -version
+          kotlin -version
           java -version
+          javac -version
+          jar --version
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y ffmpeg
+          sudo apt-get install --no-install-recommends -y ffmpeg binutils
       - name: Download checksum-pinned JNA 5.17.0
         run: |
           jar="$RUNNER_TEMP/jna-5.17.0.jar"
