@@ -44,7 +44,7 @@ jobs:
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - run: cargo test --locked --all-features
-      - run: cargo test --locked --example simulation_worker
+      - run: cargo test --locked --example simulation_worker --example p45_worker
       - run: cargo run --locked --features player --example player_local
       - name: Test generated MP3, AAC and M4A files
         run: cargo test --locked --all-features --test mp3_ffmpeg --test media_ffmpeg --test player -- --ignored
@@ -66,17 +66,35 @@ jobs:
       - run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y ffmpeg python3
-      - run: cargo +stable build --locked --release --example simulation_worker
+      - run: cargo +stable build --locked --release --example simulation_worker --example p45_worker
       - name: Check known audio and report replacement recall
         run: |
           python3 experiments/simulation.py --profile smoke --ffmpeg --check-known-inside \
             --worker './target/release/examples/simulation_worker --engine acoustic' \
             --output target/simulation.json
+      - name: Check known variants, alignment and brief editorial changes
+        run: |
+          mkdir -p target/p45-scratch
+          failed=0
+          for engine in variants alignment; do
+            python3 experiments/p45_simulation.py --ffmpeg --gate ci \
+              --engine "$engine" --worker "./target/release/examples/p45_worker --engine $engine" \
+              --scratch target/p45-scratch --output "target/p45-$engine.json" || failed=1
+          done
+          for index in 43 97; do
+            python3 experiments/p45_simulation.py --engine alignment --gate safety \
+              --worker './target/release/examples/p45_worker --engine alignment' \
+              --start-index "$index" --cases 1 --scratch target/p45-scratch \
+              --output "target/p45-island-$index.json" || failed=1
+          done
+          exit "$failed"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && hashFiles('target/simulation.json') != ''
         with:
           name: acoustic-smoke
-          path: target/simulation.json
+          path: |
+            target/simulation.json
+            target/p45-*.json
           retention-days: 14
 
   bindings:
