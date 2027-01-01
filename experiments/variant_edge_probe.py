@@ -60,7 +60,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="variant-edge-", dir=args.scratch) as directory:
         worker = simulation.Worker(args.worker, Path(directory).resolve())
         try:
-            result = simulation.validate(worker.resolve_case(case), case)
+            result = simulation.validate(worker.resolve_case(case), case, "variants")
         finally:
             worker.close()
     if result["status"] == "error":
