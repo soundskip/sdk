@@ -733,7 +733,7 @@ struct Search {
     silent_count: usize,
     local_check: bool,
     best: f64,
-    candidates: Vec<(u64, f64, f64)>,
+    candidates: Vec<(u64, f64, f64, bool)>,
     saturated: bool,
     per_window: bool,
 }
@@ -769,12 +769,24 @@ impl Search {
         // The conservative prefilter only rejects when even perfect remaining frames cannot pass.
         let mut sum = 0.0;
         let mut minimum = 1.0_f64;
+        let mut residual_sum = 0.0;
+        let mut residual_max = 0.0_f64;
         let mut local_sum = 0.0;
         let mut local_count = 0;
         for i in 0..count {
             let similarity = self.anchor.features[i].similarity(&self.ring[i]);
             sum += similarity;
             minimum = minimum.min(similarity);
+            if self.per_window {
+                let residual = self.anchor.features[i]
+                    .bands
+                    .iter()
+                    .zip(self.ring[i].bands)
+                    .map(|(&a, b)| (f64::from(a) - f64::from(b)).powi(2))
+                    .sum::<f64>();
+                residual_sum += residual;
+                residual_max = residual_max.max(residual);
+            }
             local_sum += similarity;
             local_count += 1;
             if self.local_check && (local_count == 32 || i + 1 == count) {
@@ -799,8 +811,14 @@ impl Search {
             self.saturated = true;
             return;
         }
+        // Pairwise rounding contributes at most one unit per band, or sqrt(BANDS) in L2.
+        let quantization_floor = (BANDS as f64).sqrt();
+        let residual_rms = (residual_sum / count as f64).sqrt();
+        let localized_change = self.per_window
+            && residual_rms <= quantization_floor
+            && residual_max.sqrt() > residual_rms + quantization_floor;
         self.candidates
-            .push((frame + 1 - count as u64, score, minimum));
+            .push((frame + 1 - count as u64, score, minimum, localized_change));
     }
     fn finish(self, policy: Policy) -> MatchEvidence {
         let best = self
@@ -808,7 +826,7 @@ impl Search {
             .iter()
             .max_by(|a, b| a.1.total_cmp(&b.1))
             .copied();
-        let Some((frame, score, minimum)) = best else {
+        let Some((frame, score, minimum, localized_change)) = best else {
             return MatchEvidence {
                 best_similarity: self.best,
                 runner_up_similarity: -1.0,
@@ -819,11 +837,12 @@ impl Search {
         let runner = self
             .candidates
             .iter()
-            .filter(|(f, _, _)| f.abs_diff(frame) > EXCLUSION)
-            .map(|(_, s, _)| *s)
+            .filter(|(f, _, _, _)| f.abs_diff(frame) > EXCLUSION)
+            .map(|(_, s, _, _)| *s)
             .fold(policy.min_similarity - policy.min_margin, f64::max);
-        // Keep all runner-ups: a failed window must not manufacture uniqueness elsewhere.
+        // Rejected alignments remain runners; a veto must not manufacture uniqueness.
         let unique = !self.saturated
+            && !localized_change
             && (!self.per_window || minimum >= policy.min_similarity)
             && score >= policy.min_similarity
             && score - runner >= policy.min_margin - 1e-12;
@@ -1103,6 +1122,106 @@ mod tests {
     }
 
     #[test]
+    fn variant_residual_veto_is_position_and_length_relative() {
+        let exact = Feature {
+            bands: std::array::from_fn(|i| if i % 2 == 0 { 32 } else { -32 }),
+        };
+        let mut changed = exact.clone();
+        changed.bands[0] += 8;
+        changed.bands[2] -= 8;
+        assert!(exact.valid() && changed.valid());
+        assert!(exact.similarity(&changed) > Policy::default().min_similarity);
+        for count in [3, 8, 31, 64, 257] {
+            for width in [0, 1, count / 2, count - 1, count] {
+                for start in 0..=count - width {
+                    for variant in [false, true] {
+                        let mut search = Search::new(
+                            Anchor {
+                                features: vec![exact.clone(); count],
+                            },
+                            true,
+                        );
+                        search.per_window = variant;
+                        for i in 0..count {
+                            let feature = if (start..start + width).contains(&i) {
+                                &changed
+                            } else {
+                                &exact
+                            };
+                            search.push(i as u64, feature, Policy::default());
+                        }
+                        let rms = (width as f64 * 128.0 / count as f64).sqrt();
+                        let veto =
+                            variant && width > 0 && rms <= 4.0 && 128.0_f64.sqrt() > rms + 4.0;
+                        assert_eq!(
+                            search.finish(Policy::default()).unique,
+                            !veto,
+                            "count={count} width={width} start={start} variant={variant}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn variant_residual_veto_does_not_require_exact_windows() {
+        let exact = Feature {
+            bands: std::array::from_fn(|i| if i % 2 == 0 { 32 } else { -32 }),
+        };
+        let mut near = exact.clone();
+        near.bands[0] += 1;
+        near.bands[2] -= 1;
+        let mut outlier = near.clone();
+        outlier.bands[0] += 8;
+        outlier.bands[2] -= 8;
+        assert!(near.valid() && outlier.valid());
+        for has_outlier in [false, true] {
+            for variant in [false, true] {
+                let mut search = Search::new(
+                    Anchor {
+                        features: vec![exact.clone(); 64],
+                    },
+                    true,
+                );
+                search.per_window = variant;
+                for i in 0..64 {
+                    let feature = if has_outlier && i == 32 {
+                        &outlier
+                    } else {
+                        &near
+                    };
+                    assert_ne!(feature, &exact);
+                    search.push(i, feature, Policy::default());
+                }
+                assert_eq!(
+                    search.finish(Policy::default()).unique,
+                    !(variant && has_outlier)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn localized_change_veto_keeps_uniqueness_competitors() {
+        let anchor = Anchor {
+            features: vec![Feature { bands: [32; BANDS] }; 3],
+        };
+        for rejected_is_best in [false, true] {
+            let mut search = Search::new(anchor.clone(), true);
+            search.per_window = true;
+            search.candidates = vec![
+                (0, 0.99, 0.98, rejected_is_best),
+                (100, 0.98, 0.97, !rejected_is_best),
+            ];
+            let result = search.finish(Policy::default());
+            assert!(!result.unique);
+            assert_eq!(result.runner_up_similarity, 0.98);
+            assert!(result.frame.is_none());
+        }
+    }
+
+    #[test]
     fn candidate_saturation_cannot_turn_into_unique_evidence() {
         let audio = source();
         let doc = mark(
@@ -1113,7 +1232,7 @@ mod tests {
         )
         .unwrap();
         let mut search = Search::new(doc.before, false);
-        search.candidates = vec![(1, 1.0, 1.0); 4096];
+        search.candidates = vec![(1, 1.0, 1.0, false); 4096];
         let features = search.anchor.features.clone();
         for (frame, feature) in features.iter().enumerate() {
             search.push(frame as u64, feature, Policy::default());

@@ -207,7 +207,7 @@ fn brief_editorial_islands_never_produce_even_review_candidates() {
         let source = noise(seed, 96_000);
         for votes in [support(), vec![]] {
             let profile = profile(&source, votes);
-            for width in [160, 320, 3_200] {
+            for width in [80, 160, 320, 3_200] {
                 for offset in [0, 1, 31, 63, 512, 8_021, 16_000, END - START - width] {
                     let mut listener = source.clone();
                     let start = START + offset;
@@ -218,6 +218,49 @@ fn brief_editorial_islands_never_produce_even_review_candidates() {
                         "seed={seed} width={width} offset={offset}: {out:?}"
                     );
                     assert_eq!(out.decisions[0].level, Level::Withhold);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn sparse_changes_with_novel_seeds_and_mark_lengths_withhold_raw_intervals() {
+    for (seed, length) in [(73_001, 24_000), (98_317, 48_000)] {
+        let end = START + length;
+        let source = noise(seed, end + 32_000);
+        let reference =
+            Reference::from_samples("source-a", "fill-a", &source, START as u64, end as u64)
+                .unwrap();
+        for votes in [support(), vec![]] {
+            let profile = Profile::new(vec![
+                BreakProfile::new("break-a", vec![reference.clone()], votes).unwrap(),
+            ])
+            .unwrap();
+            assert!(
+                profile.verify(&source).unwrap().decisions[0]
+                    .candidate
+                    .is_some()
+            );
+            for width in [40, 80, 800] {
+                for offset in [0, length / 3 + 17, length / 2, length - width] {
+                    let mut listener = source.clone();
+                    let start = START + offset;
+                    listener[start..start + width].copy_from_slice(&noise(seed + 127, width));
+                    let out = profile.verify(&listener).unwrap();
+                    let decision = &out.decisions[0];
+                    assert_eq!(
+                        decision.level,
+                        Level::Withhold,
+                        "seed={seed} length={length} width={width} offset={offset}: {out:?}"
+                    );
+                    assert!(decision.candidate.is_none());
+                    assert!(
+                        decision
+                            .local
+                            .iter()
+                            .all(|local| local.acoustic.interval.is_none())
+                    );
                 }
             }
         }
