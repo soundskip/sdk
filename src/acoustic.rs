@@ -1,6 +1,6 @@
 #![doc = include_str!("../docs/acoustic.md")]
 
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::OnceLock};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -232,9 +232,12 @@ fn extract(samples: &[i16]) -> Feature {
     if energy < 32.0_f64.powi(2) {
         return Feature { bands: [0; BANDS] };
     }
+    static WINDOW: OnceLock<[f64; 512]> = OnceLock::new();
+    let window = WINDOW.get_or_init(|| {
+        std::array::from_fn(|i| 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / 511.0).cos())
+    });
     for (i, &sample) in samples.iter().enumerate() {
-        re[i] = (f64::from(sample) - mean)
-            * (0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / 511.0).cos());
+        re[i] = (f64::from(sample) - mean) * window[i];
     }
     let mut j = 0;
     for i in 1..512 {
@@ -915,6 +918,113 @@ mod tests {
                 (state as i16) / 2
             })
             .collect()
+    }
+
+    #[test]
+    fn cached_window_preserves_feature_bits_and_serialization() {
+        let mut audio = source();
+        audio[..1024].fill(0);
+        audio[1024..2048].fill(i16::MAX);
+        for (i, sample) in audio[2048..4096].iter_mut().enumerate() {
+            *sample = if i % 2 == 0 { i16::MIN } else { i16::MAX };
+        }
+        for sample in &mut audio[4096..8192] {
+            *sample /= 1024;
+        }
+        let expected: Vec<_> = audio
+            .windows(512)
+            .step_by(64)
+            .map(extract_uncached)
+            .collect();
+        for block_size in [1, 997, 16_000] {
+            let mut fp = Fingerprinter::new();
+            for block in audio.chunks(block_size) {
+                let chunk = fp.push(block).unwrap();
+                let first = chunk.first_frame as usize;
+                let reference = FingerprintChunk {
+                    features: expected[first..first + chunk.features.len()].to_vec(),
+                    ..chunk.clone()
+                };
+                assert_eq!(chunk.features, reference.features);
+                assert_eq!(chunk.to_json().unwrap(), reference.to_json().unwrap());
+            }
+            assert_eq!(fp.finish().first_frame as usize, expected.len());
+        }
+    }
+
+    // Keep per-frame coefficients as a bit-exact regression oracle.
+    fn extract_uncached(samples: &[i16]) -> Feature {
+        let mut re = [0.0_f64; 512];
+        let mut im = [0.0_f64; 512];
+        let mean = samples.iter().map(|&v| f64::from(v)).sum::<f64>() / 512.0;
+        let energy = samples
+            .iter()
+            .map(|&v| (f64::from(v) - mean).powi(2))
+            .sum::<f64>()
+            / 512.0;
+        if energy < 32.0_f64.powi(2) {
+            return Feature { bands: [0; BANDS] };
+        }
+        for (i, &sample) in samples.iter().enumerate() {
+            re[i] = (f64::from(sample) - mean)
+                * (0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / 511.0).cos());
+        }
+        let mut j = 0;
+        for i in 1..512 {
+            let mut bit = 256;
+            while j & bit != 0 {
+                j ^= bit;
+                bit >>= 1;
+            }
+            j ^= bit;
+            if i < j {
+                re.swap(i, j);
+                im.swap(i, j);
+            }
+        }
+        let mut len = 2;
+        while len <= 512 {
+            let angle = -std::f64::consts::TAU / len as f64;
+            let (wi, wr) = angle.sin_cos();
+            for start in (0..512).step_by(len) {
+                let (mut ar, mut ai) = (1.0, 0.0);
+                for k in 0..len / 2 {
+                    let a = start + k;
+                    let b = a + len / 2;
+                    let tr = ar * re[b] - ai * im[b];
+                    let ti = ar * im[b] + ai * re[b];
+                    re[b] = re[a] - tr;
+                    im[b] = im[a] - ti;
+                    re[a] += tr;
+                    im[a] += ti;
+                    (ar, ai) = (ar * wr - ai * wi, ar * wi + ai * wr);
+                }
+            }
+            len *= 2;
+        }
+        let mut values = [0.0_f64; BANDS];
+        for (band, value) in values.iter_mut().enumerate() {
+            let lo = 6 + band * 13;
+            *value = (re[lo..lo + 13]
+                .iter()
+                .zip(&im[lo..lo + 13])
+                .map(|(r, i)| r * r + i * i)
+                .sum::<f64>()
+                + 1e-12)
+                .ln();
+        }
+        let mean = values.iter().sum::<f64>() / BANDS as f64;
+        let norm = values
+            .iter()
+            .map(|v| (v - mean).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        if norm < 0.1 {
+            return Feature { bands: [0; BANDS] };
+        }
+        Feature {
+            bands: values.map(|v| ((v - mean) / norm * 127.0).round() as i8),
+        }
     }
 
     #[test]

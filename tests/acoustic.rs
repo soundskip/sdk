@@ -42,6 +42,52 @@ fn scan(doc: AnchorDocument, audio: &[i16], policy: Policy) -> acoustic::Resolut
 }
 
 #[test]
+#[ignore = "short CPU benchmark; run release --ignored --nocapture"]
+fn seeded_noise_acoustic_benchmark() {
+    use std::{hint::black_box, time::Instant};
+
+    let audio = noise(123, 120 * 8000);
+    let doc = document(&audio[..12 * 8000], true);
+    for _ in 0..3 {
+        let started = Instant::now();
+        let mut fp = Fingerprinter::new();
+        let mut chunks = Vec::new();
+        for block in audio.chunks(16_000) {
+            chunks.push(fp.push(black_box(block)).unwrap());
+        }
+        chunks.push(fp.finish());
+        let extraction = started.elapsed();
+
+        let started = Instant::now();
+        let mut scanner = Scanner::new(doc.clone(), Policy::default()).unwrap();
+        for chunk in &chunks {
+            scanner.push(black_box(chunk)).unwrap();
+        }
+        let result = scanner.finish().unwrap();
+        let scanning = started.elapsed();
+        assert_eq!(result.gap, GapEvidence::KnownMarkedAudio);
+        let interval = result.interval.as_ref().unwrap();
+        assert!(interval.start_sample.abs_diff(4 * 8000 + 19) <= 64);
+        assert!(interval.end_sample.abs_diff(8 * 8000 + 43) <= 64);
+        eprintln!("120s seeded noise: extraction={extraction:?}, cached_scan={scanning:?}");
+        for evidence in [
+            &result.before,
+            &result.after,
+            result.inside.as_ref().unwrap(),
+        ] {
+            eprintln!(
+                "evidence bits: best={:016x}, runner={:016x}, unique={}, frame={:?}",
+                evidence.best_similarity.to_bits(),
+                evidence.runner_up_similarity.to_bits(),
+                evidence.unique,
+                evidence.frame,
+            );
+        }
+        black_box(result);
+    }
+}
+
+#[test]
 fn gain_and_off_grid_shift_preserve_known_audio() {
     let source = noise(123, 12 * 8000);
     let doc = document(&source, true);
