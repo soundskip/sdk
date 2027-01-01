@@ -49,6 +49,12 @@ build needs neither networking nor a general-purpose decoder.
 - [Acoustic matching](docs/acoustic.md) can recognize re-encoded audio. It uses
   a separate local document, never a fallback for a failed v1 lookup or match.
   A [private fingerprint cache](docs/cache.md) lets players reuse local scans.
+- [Known variants](docs/variants.md) let you compare several previously marked
+  ads at the same break. A new replacement still needs its own evidence.
+- [Experimental alignment](docs/alignment.md) checks modest speed changes and
+  drift on complete recordings up to ten minutes long. It can check a preroll
+  or postroll with one side of the surrounding audio missing. It trims uncertain
+  edges rather than extending a proposal into the show.
 
 ## Other languages
 
