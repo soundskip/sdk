@@ -15,47 +15,62 @@ Povey. Paper: Vassil Panayotov, Guoguo Chen, Daniel Povey, and Sanjeev Khudanpur
 ICASSP 2015. License: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 The underlying recordings derive from LibriVox public-domain audiobook readings.
 
-The supplied subset comprises 10 unchanged FLAC utterances, 77.845 seconds total,
+The selected subset comprises 10 unchanged FLAC utterances, 77.845 seconds total,
 from speaker 6930, chapter 75918, *Ten Years Later*, "11 - Night". Source filenames
 have gaps and archive order is not narrative order. The preparation report
 verified local hashes, FLAC decoding and embedded PCM checksums; it did not
 verify a complete source archive checksum or conduct a human listening audit.
 No additional network request or media acquisition occurs in this experiment.
-The original source manifest and notices remain in the authorized corpus folder.
-No audio is committed or published.
+The committed [selection manifest](librispeech-test-clean.json) records exact
+filenames, archive-relative paths, sizes and SHA-256 digests. The
+[attribution notice](speech-attribution.md) describes source rights and derived
+modifications. No audio or third-party license text is committed or published;
+the SDK license does not relicense LibriSpeech.
 
 ## Reproduction
 
-Install Python 3.11+, local FFmpeg/ffprobe with libmp3lame, and build the native
-experimental SDK CLI offline from the matching/ready SDK source using a separate
-target directory. The experiments-only checkout retains v0 Rust sources and
-cannot build this CLI. Use an existing authorized local subset containing the
-original `manifest.json`, `NOTICE.md`,
-`LICENSE.TXT`, and the selected FLAC files:
+Install Python 3.11+, Rust with Cargo, and local FFmpeg/ffprobe with libmp3lame.
+Build the native CLI from this SDK checkout. Use only existing authorized local
+LibriSpeech test-clean files; the generator performs no downloads. Set
+`SPEECH_SOURCE` to your corpus root (containing `LibriSpeech/test-clean`),
+`LibriSpeech` directory, `test-clean` directory, or a flat directory of the
+selected FLACs. All ten files in the committed manifest must match their sizes
+and hashes. No local `manifest.json` or custom notice is required; retain
+the original corpus license and notices with your source copy.
+
+The selected filename suffixes are `0000`, `0002`, `0003`, `0004`, `0005`, `0006`,
+`0007`, `0010`, `0011`, `0015`, each prefixed `6930-75918-` and suffixed `.flac`.
+Other files in your corpus are ignored. From the SDK root, choose a new empty
+output directory:
 
 ```sh
-python3 experiments/speech_fixtures.py /path/to/local-librispeech-subset /tmp/soundskip-speech-fixtures
+cargo build --locked
+SPEECH_SOURCE=/path/to/your/LibriSpeech/test-clean
+python3 experiments/speech_fixtures.py "$SPEECH_SOURCE" /tmp/soundskip-speech-fixtures
 python3 experiments/benchmark.py run /tmp/soundskip-speech-fixtures/suite.json \
-  --backend native --cli /tmp/soundskip-bench-target/debug/soundskip \
+  --backend native --cli target/debug/soundskip \
   --repeats 3 --output /tmp/soundskip-speech-native.json
 python3 experiments/benchmark.py run /tmp/soundskip-speech-fixtures/suite.json \
   --backend acoustic --repeats 3 --output /tmp/soundskip-speech-acoustic.json
-SOUNDSKIP_BENCH_SPEECH=/path/to/local-librispeech-subset \
-  SOUNDSKIP_BENCH_CLI=/tmp/soundskip-bench-target/debug/soundskip \
+SOUNDSKIP_BENCH_SPEECH="$SPEECH_SOURCE" \
+  SOUNDSKIP_BENCH_CLI="$PWD/target/debug/soundskip" \
   SOUNDSKIP_BENCH_FFMPEG=1 \
   python3 -m unittest discover -s experiments -p 'test_*.py' -v
 ```
 
-The generator verifies supplied file hashes before use and keeps source notices,
-modification records and derived media in scratch. The source manifest SHA-256 is
-`28f736d359bc4d5d95ab71da941029123cdca98d0c4672cae6f28eaa5abeb0e0`.
+The generator verifies selected file hashes before creating output, copies the
+committed manifest and attribution notice, and records modifications beside the
+derived media outside Git. It records the manifest digest in each generated suite;
+local preparation manifests are ignored. Repeated generation with the same tools
+produces identical fixture/provenance bytes; different FFmpeg builds can change
+encoded bytes and matching outcomes. Cargo supports `--offline` with cached dependencies.
 It normalizes each utterance separately to mono 8 kHz signed 16-bit PCM, sorts
 source filenames, concatenates them, and takes the first 15 seconds. Reference
 speech comes from `6930-75918-0000.flac` (0..3505 ms), `0002` (0..5025 ms), and
 `0003` (0..6470 ms). Separate utterances supply the added prefix, short substitute
 and editorial edit. `speech-provenance.json` records exact original/normalized
 sample ranges, source hashes, clip selections, every edit/frame range, codec
-settings, generator/helper hashes, and copied source notices.
+settings, generator/helper hashes, and the copied attribution notice.
 
 WAV cases designate reference `[6000,9000)` ms as the controlled substitute
 interval. MP3 cases use frame boundaries 230..345, encoded at 44.1 kHz with
@@ -69,15 +84,15 @@ and raw encoded MP3 labels use different clocks, as described in
 
 ## Measured outcomes
 
-The local run used Python 3.11.18, FFmpeg/ffprobe 9.0.2, and the native debug
-executable identified in [the noise snapshot](results-synthetic.md). All 40
-core/provider/speech tests passed with codec/native/speech integration enabled.
-They also passed against a separate-target offline rebuild with another local
-Rust toolchain, binary SHA-256
-`1635856058c6b3d46d60f7839cd4592da6a66b83360f3fc6c7df6eb96fcb623c`;
-timings below use the original snapshot binary rather than combining builds.
-Each speech case ran three times in a fresh worker; decisions repeated exactly.
-Counts below are per unique case, not summed across repeats.
+The timing snapshot used Python 3.11.18, FFmpeg/ffprobe 9.0.2, and the native
+debug executable identified in [the noise snapshot](results-synthetic.md).
+A reproduction using this SDK and the committed selection manifest passed all
+42 core/provider/speech tests with codec/native/speech integration enabled,
+including byte-identical repeated fixture generation. That check used only the
+selected FLACs in a standard test-clean directory layout, without local metadata.
+Three fresh-worker repeats reproduced the decisions below; the timing table
+retains the original snapshot measurements. Counts below are per unique case,
+not summed across repeats.
 
 | Backend | Evaluated | Unsupported | Abstentions | Wrong skips | Editorial loss |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -114,8 +129,9 @@ Medians over three repeats of supported cases in each group:
 These are small local debug runs; see [measurement definitions](benchmark.md)
 for process-launch/RSS caveats and differences between native end-to-end timing
 and acoustic feature/search stages. No native heap-only or hash-only profile was
-available. Full per-case JSON reports remain scratch-only and contain file hashes,
-feature costs, boundary errors, unmatched intervals, sponsor coverage and loss.
+available. Reproduce full per-case JSON reports locally with the commands above;
+they contain file hashes, feature costs, boundary errors, unmatched intervals,
+sponsor coverage and loss.
 
 ## Limits
 

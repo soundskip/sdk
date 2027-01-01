@@ -13,6 +13,8 @@ import sys
 import fixtures
 import media_clock
 
+SOURCE_MANIFEST = Path(__file__).with_name("librispeech-test-clean.json")
+ATTRIBUTION_NOTICE = Path(__file__).with_name("speech-attribution.md")
 RATE = fixtures.RATE
 SAMPLES_PER_MS = RATE // 1000
 LABEL_NOTE = ("Controlled benchmark substitute-sponsor labels only; the supplied read speech "
@@ -37,33 +39,40 @@ def source_file(root, item):
     name = item["file"]
     if not isinstance(name, str) or Path(name).name != name or name in ("", ".", ".."):
         raise ValueError("manifest files must be plain local filenames")
-    path = (root / name).resolve()
-    if not path.is_relative_to(root) or not path.is_file():
-        raise ValueError("source must be a regular file inside the corpus")
+    candidates = [name]
+    if "archive_path" in item:
+        archive = item["archive_path"]
+        if not isinstance(archive, str) or not archive.startswith("LibriSpeech/test-clean/") or ".." in Path(archive).parts:
+            raise ValueError("invalid test-clean archive path")
+        candidates.extend((archive, archive.removeprefix("LibriSpeech/"),
+                           archive.removeprefix("LibriSpeech/test-clean/")))
+    path = None
+    for relative in candidates:
+        candidate = (root / relative).resolve()
+        if not candidate.is_relative_to(root):
+            raise ValueError("source must be a regular file inside the corpus")
+        if candidate.is_file():
+            path = candidate
+            break
+    if path is None:
+        raise ValueError("source must be a regular file inside the corpus: " + name)
     if path.stat().st_size != item["size_bytes"] or fixtures.digest(path) != item["sha256"]:
         raise ValueError("source hash or size mismatch: " + name)
     return path
 
 
 def checked_manifest(source):
-    manifest = json.loads((source / "manifest.json").read_text())
+    manifest = json.loads(SOURCE_MANIFEST.read_text())
     if manifest.get("license") != "CC-BY-4.0":
-        raise ValueError("this generator requires the supplied CC-BY-4.0 speech manifest")
+        raise ValueError("this generator requires the CC-BY-4.0 speech selection")
     entries = manifest["audio_files"]
     names = [item["file"] for item in entries]
     if not entries or len(names) != len(set(names)):
         raise ValueError("manifest needs unique audio filenames")
     for item in entries:
         if Path(item["file"]).suffix.lower() != ".flac":
-            raise ValueError("only the supplied local FLAC speech is accepted")
+            raise ValueError("only local FLAC speech is accepted")
         source_file(source, item)
-    licenses = [item for item in manifest["text_files"] if item["file"] == "LICENSE.TXT"]
-    if len(licenses) != 1:
-        raise ValueError("manifest must identify LICENSE.TXT")
-    source_file(source, licenses[0])
-    notice = (source / "NOTICE.md").resolve()
-    if not notice.is_relative_to(source) or not notice.is_file():
-        raise ValueError("local corpus NOTICE.md required")
     return manifest
 
 
@@ -140,8 +149,8 @@ def generate(source, output):
         clips[name] = take(selected, duration)
 
     root.mkdir(parents=True, exist_ok=True)
-    for name in ("NOTICE.md", "LICENSE.TXT", "manifest.json"):
-        shutil.copyfile(source / name, root / ("source-manifest.json" if name == "manifest.json" else name))
+    shutil.copyfile(SOURCE_MANIFEST, root / "source-manifest.json")
+    shutil.copyfile(ATTRIBUTION_NOTICE, root / "speech-attribution.md")
     ref = root / "speech-reference.wav"
     fixtures.write_wav(ref, reference)
     provenance = {"kind": "controlled-splice", "labeler": "deterministic speech splice generator",
@@ -247,14 +256,15 @@ def generate(source, output):
 
     generation = {"python": platform.python_version(), "generatorSha256": fixtures.digest(Path(__file__)),
                   "fixturesHelperSha256": fixtures.digest(Path(fixtures.__file__)),
-                  "sourceManifestSha256": fixtures.digest(source / "manifest.json"),
+                  "sourceManifestSha256": fixtures.digest(SOURCE_MANIFEST),
                   "ffmpegVersion": fixtures.command(["ffmpeg", "-version"]).decode().splitlines()[0],
                   "ffprobeVersion": fixtures.command(["ffprobe", "-version"]).decode().splitlines()[0]}
     details = {"schemaVersion": 1, "kind": "controlled-splice", "labelNote": LABEL_NOTE,
-               "license": manifest["license"], "attribution": manifest["attribution"],
+               "license": manifest["license"], "licenseUrl": manifest["license_url"],
+               "attribution": manifest["attribution"],
                "sourceResource": manifest["source_resource"], "sourceArchive": manifest["source_archive"],
                "sourceManifest": fixtures.file_ref(root / "source-manifest.json", root),
-               "notices": [fixtures.file_ref(root / name, root) for name in ("NOTICE.md", "LICENSE.TXT")],
+               "notices": [fixtures.file_ref(root / "speech-attribution.md", root)],
                "normalization": {"sampleRate": RATE, "channels": 1, "sampleWidthBytes": 2,
                                  "method": "FFmpeg resampling to signed little-endian PCM; no loudness normalization or silence removal"},
                "sources": [{k: v for k, v in record.items() if k != "samples"} for record in records],
@@ -270,7 +280,7 @@ def generate(source, output):
     suite = {"schemaVersion": 1, "episodeKey": hashlib.sha256(b"soundskip-controlled-speech-v1\0" + ref.read_bytes()).hexdigest(),
              "generation": generation,
              "authorization": {"kind": "authorized-derived-speech", "attested": True,
-                               "note": "User-supplied authorized local LibriSpeech CC BY 4.0 subset. Scratch-only derivatives; no publication authorized. " + LABEL_NOTE,
+                               "note": "User-supplied authorized local LibriSpeech CC BY 4.0 selection. Local benchmark derivatives. " + LABEL_NOTE,
                                "provenance": fixtures.file_ref(details_path, root)},
              "cases": cases}
     path = root / "suite.json"
@@ -280,7 +290,7 @@ def generate(source, output):
 
 def main():
     parser = argparse.ArgumentParser(description="Create controlled speech splices in an empty scratch directory; no downloads")
-    parser.add_argument("source", type=Path, help="authorized supplied speech directory containing manifest.json")
+    parser.add_argument("source", type=Path, help="existing LibriSpeech root, test-clean root, or directory of selected FLAC files")
     parser.add_argument("output", type=Path, help="empty scratch directory outside Git checkouts and source corpus")
     args = parser.parse_args()
     try:

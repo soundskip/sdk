@@ -1,0 +1,71 @@
+{
+  "source_resource": "https://www.openslr.org/12/",
+  "source_archive": "https://openslr.trmal.net/resources/12/test-clean.tar.gz",
+  "source_subset": "test-clean",
+  "license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": "LibriSpeech ASR corpus, prepared by Vassil Panayotov with the assistance of Daniel Povey; paper by Vassil Panayotov, Guoguo Chen, Daniel Povey, and Sanjeev Khudanpur, ICASSP 2015. Audio derived from LibriVox read public-domain audiobooks.",
+  "selection": "Ten unchanged test-clean FLAC utterances; sorted by filename for deterministic controlled splices. No archive-level checksum claim.",
+  "audio_files": [
+    {
+      "file": "6930-75918-0000.flac",
+      "archive_path": "LibriSpeech/test-clean/6930/75918/6930-75918-0000.flac",
+      "size_bytes": 74138,
+      "sha256": "9ce35224156f071ab58eb7feb8a5ceae600f6f9f353da2a6cbf797b6b1ac8a23"
+    },
+    {
+      "file": "6930-75918-0002.flac",
+      "archive_path": "LibriSpeech/test-clean/6930/75918/6930-75918-0002.flac",
+      "size_bytes": 104971,
+      "sha256": "74ecfd628f49dca71995972c075fcc9904df804d49a4eb5b11fb712b3584f789"
+    },
+    {
+      "file": "6930-75918-0003.flac",
+      "archive_path": "LibriSpeech/test-clean/6930/75918/6930-75918-0003.flac",
+      "size_bytes": 471623,
+      "sha256": "0ec415739efc00adcbe70838f6c207ee4ae8b31639bad534138c3d26d890f58b"
+    },
+    {
+      "file": "6930-75918-0004.flac",
+      "archive_path": "LibriSpeech/test-clean/6930/75918/6930-75918-0004.flac",
+      "size_bytes": 217640,
+      "sha256": "e1c4755c2febfc6b77fde418821c57e2e980d84d4c79a73ff60c6e6dfc794eac"
+    },
+    {
+      "file": "6930-75918-0005.flac",
+      "archive_path": "LibriSpeech/test-clean/6930/75918/6930-75918-0005.flac",
+      "size_bytes": 261183,
+      "sha256": "ccc0da025ef4f4596a4e70fbde291527d140364166d19d9bb516a48407b3491e"
+    },
+    {
+      "file": "6930-75918-0006.flac",
+      "archive_path": "LibriSpeech/test-clean/6930/75918/6930-75918-0006.flac",
+      "size_bytes": 120849,
+      "sha256": "4bed112ebfdba58ec061abd3fe013f89946863e9c51e8a83b50a5eb7afb9ce65"
+    },
+    {
+      "file": "6930-75918-0007.flac",
+      "archive_path": "LibriSpeech/test-clean/6930/75918/6930-75918-0007.flac",
+      "size_bytes": 65106,
+      "sha256": "059969de8f6b780e1a4982805e977c3e73e40d3759c8fa8cb0cb8fabd9eb5b27"
+    },
+    {
+      "file": "6930-75918-0010.flac",
+      "archive_path": "LibriSpeech/test-clean/6930/75918/6930-75918-0010.flac",
+      "size_bytes": 63884,
+      "sha256": "fa67866b5efc5df7fe35e2f27ad8f9d1f344f7848ce30d8b131f77a372f96add"
+    },
+    {
+      "file": "6930-75918-0011.flac",
+      "archive_path": "LibriSpeech/test-clean/6930/75918/6930-75918-0011.flac",
+      "size_bytes": 69623,
+      "sha256": "20e49ab7c5b418f379e775f2966616d1bd60fa6ef5d1ffc6d99de5b075e75284"
+    },
+    {
+      "file": "6930-75918-0015.flac",
+      "archive_path": "LibriSpeech/test-clean/6930/75918/6930-75918-0015.flac",
+      "size_bytes": 125093,
+      "sha256": "93618408931cd8bcc83f064b61bf2413a0fbbed356f006ccfe80131d9966cf6d"
+    }
+  ]
+}

@@ -46,9 +46,47 @@ class SpeechSafetyTests(unittest.TestCase):
                 with self.subTest(change=change), self.assertRaises(ValueError):
                     speech_fixtures.source_file(root, dict(item, **change))
 
+    def test_existing_corpus_layouts_need_no_local_manifest_or_notices(self):
+        with tempfile.TemporaryDirectory(prefix="soundskip-speech-layout-") as temporary:
+            root = Path(temporary)
+            name = "6930-75918-0000.flac"
+            archive = "LibriSpeech/test-clean/6930/75918/" + name
+            path = root / archive
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"synthetic path and digest test, not audio")
+            item = {"file": name, "archive_path": archive,
+                    "size_bytes": path.stat().st_size, "sha256": fixtures.digest(path)}
+            for source in (root, root / "LibriSpeech", root / "LibriSpeech/test-clean", path.parent):
+                with self.subTest(source=source):
+                    self.assertEqual(speech_fixtures.source_file(source, item), path)
+                    self.assertFalse((source / "manifest.json").exists())
+                    self.assertFalse((source / "NOTICE.md").exists())
+            for archive_path in ("../outside", "LibriSpeech/test-clean/../../outside",
+                                 "https://example.invalid/source.flac"):
+                with self.subTest(archive_path=archive_path), self.assertRaises(ValueError):
+                    speech_fixtures.source_file(root, dict(item, archive_path=archive_path))
+            outside = root / "outside"
+            outside.mkdir()
+            (outside / name).symlink_to(path)
+            with self.assertRaises(ValueError):
+                speech_fixtures.source_file(outside, item)
+
+    def test_committed_selection_is_minimal_and_deterministic(self):
+        manifest = json.loads(speech_fixtures.SOURCE_MANIFEST.read_text())
+        self.assertEqual(manifest["license"], "CC-BY-4.0")
+        self.assertEqual(manifest["license_url"], "https://creativecommons.org/licenses/by/4.0/")
+        self.assertNotIn("text_files", manifest)
+        names = [entry["file"] for entry in manifest["audio_files"]]
+        self.assertEqual(names, sorted(set(names)))
+        self.assertEqual(len(names), 10)
+        for entry in manifest["audio_files"]:
+            self.assertEqual(set(entry), {"file", "archive_path", "size_bytes", "sha256"})
+            self.assertRegex(entry["sha256"], r"^[0-9a-f]{64}$")
+            self.assertGreater(entry["size_bytes"], 0)
+
 
 SPEECH_SOURCE = os.environ.get("SOUNDSKIP_BENCH_SPEECH")
-NATIVE_CLI = os.environ.get("SOUNDSKIP_BENCH_CLI", "/tmp/soundskip-bench-target/debug/soundskip")
+NATIVE_CLI = os.environ.get("SOUNDSKIP_BENCH_CLI")
 
 
 @unittest.skipUnless(SPEECH_SOURCE and shutil.which("ffmpeg") and shutil.which("ffprobe"),
@@ -73,23 +111,23 @@ class SpeechIntegrationTests(unittest.TestCase):
 
         with mock.patch.object(benchmark.subprocess, "run", side_effect=record_run):
             cls.acoustic = benchmark.evaluate(cls.path, "acoustic")
-        cls.native = benchmark.evaluate(cls.path, "native", NATIVE_CLI) if Path(NATIVE_CLI).is_file() else None
+        cls.native = benchmark.evaluate(cls.path, "native", NATIVE_CLI) if NATIVE_CLI else None
 
     @classmethod
     def tearDownClass(cls):
         cls.temporary.cleanup()
 
     def test_checked_sources_notices_and_normalized_source_intervals(self):
-        manifest = json.loads((self.source / "manifest.json").read_text())
+        manifest = speech_fixtures.checked_manifest(self.source)
         expected = {item["file"]: item for item in manifest["audio_files"]}
         for record in self.provenance["sources"]:
             entry = expected[record["file"]]
             self.assertEqual(record["sha256"], entry["sha256"])
-            self.assertEqual(fixtures.digest(self.source / record["file"]), record["sha256"])
+            self.assertEqual(fixtures.digest(speech_fixtures.source_file(self.source, entry)), record["sha256"])
             self.assertEqual(record["sizeBytes"], entry["size_bytes"])
-        for name in ("NOTICE.md", "LICENSE.TXT"):
-            self.assertEqual((self.root / name).read_bytes(), (self.source / name).read_bytes())
-        self.assertEqual((self.root / "source-manifest.json").read_bytes(), (self.source / "manifest.json").read_bytes())
+        self.assertEqual((self.root / "speech-attribution.md").read_bytes(), speech_fixtures.ATTRIBUTION_NOTICE.read_bytes())
+        self.assertFalse((self.root / "LICENSE.TXT").exists())
+        self.assertEqual((self.root / "source-manifest.json").read_bytes(), speech_fixtures.SOURCE_MANIFEST.read_bytes())
         clips = self.provenance["clips"]
         reference_files = {span["file"] for span in clips["reference"]}
         for name in ("prefix", "replacement", "editorial", "unrelated"):
@@ -99,7 +137,7 @@ class SpeechIntegrationTests(unittest.TestCase):
         for name in reference_files:
             decoded[name] = fixtures.command([
                 "ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
-                "-i", str(self.source / name), "-ar", "8000", "-ac", "1", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"
+                "-i", str(speech_fixtures.source_file(self.source, expected[name])), "-ar", "8000", "-ac", "1", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"
             ])
         expected_reference = b"".join(decoded[name] for name in sorted(reference_files))[:15000 * 8 * 2]
         with wave.open(str(self.root / "speech-reference.wav"), "rb") as wav:
@@ -116,7 +154,9 @@ class SpeechIntegrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="soundskip-speech-tamper-") as temporary:
             root = Path(temporary)
             source = root / "source"
-            shutil.copytree(self.source, source)
+            source.mkdir()
+            for entry in speech_fixtures.checked_manifest(self.source)["audio_files"]:
+                shutil.copyfile(speech_fixtures.source_file(self.source, entry), source / entry["file"])
             filename = self.provenance["sources"][0]["file"]
             with (source / filename).open("ab") as output:
                 output.write(b"corrupt")
@@ -225,7 +265,7 @@ class SpeechIntegrationTests(unittest.TestCase):
 
     def test_native_exact_boundaries_no_fill_and_editorial_hazard(self):
         if self.native is None:
-            self.skipTest("build a fresh /tmp/soundskip-bench-target/debug/soundskip or set SOUNDSKIP_BENCH_CLI")
+            self.skipTest("set SOUNDSKIP_BENCH_CLI to the freshly built native executable")
         self.assertEqual(self.native["totals"]["errors"], 0)
         rows = {row["id"]: row for row in self.native["rows"]}
         for name in ("speech-identical", "speech-prefix-shift", "speech-short-replacement",

@@ -4,8 +4,14 @@ Rust library and `soundskip` CLI for locating sponsor intervals using exact loca
 
 Experimental v0 supports signed 16-bit mono 8 kHz PCM WAV; experimental v1 adds
 native raw MP3 frame matching and public-identifier-derived episode keys.
-Neither version is a production skip policy. The SDK does not resample,
-transcode, play audio, or use audio/network services.
+The SDK does not resample, transcode, play audio, or use audio/network services.
+
+**Resolved intervals are candidates, NOT an automatic skip command.** Unchanged
+anchors can enclose editorial material. In controlled speech tests, native exact
+matching returned two wrong-skip candidates covering 2045 ms of editorial audio;
+the acoustic prototype returned one covering 1000 ms. These small constructed
+tests do not estimate podcast accuracy. See [speech results](experiments/results-speech.md)
+and [synthetic results](experiments/results-synthetic.md) before using a result.
 
 ## Quick start
 
@@ -91,10 +97,16 @@ The test reads the explicit protocol `examples/demo.json` and its adjacent
 the matching cases using temporary synthetic WAVs and loopback HTTP. Normal
 `cargo test` skips it.
 
-## Offline experiments
+## Offline benchmarks
 
-[MP3 packet identity](experiments/mp3-packets.md) tests frame-preserving edits
-against independent encodes using local synthetic noise. It remains a standalone experiment and does not change the v0 protocol.
+[Run the local matching benchmark](experiments/README.md) against deterministic
+synthetic fixtures or your existing authorized LibriSpeech test-clean files.
+It measures abstentions, boundary errors and editorial loss, with no media
+downloads. The required CI `check` also runs representative FFmpeg MP3 tests and
+synthetic experiment tests. Speech tests are optional and require local files.
+
+[MP3 packet identity](experiments/mp3-packets.md) records the earlier
+frame-preservation experiment; neither benchmark changes the v0 protocol.
 
 ## License
 

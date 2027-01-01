@@ -36,7 +36,7 @@ This experiment makes no public service, public evidence-export, or community-da
 
 ## Offline checks
 
-The normal Rust tests use synthetic frame bytes without external tools. To check actual encoder output, install local ffmpeg with `libmp3lame`, then run:
+The default `cargo test` uses synthetic frame bytes without external tools. The required CI `check` also runs representative encoder-output tests using local FFmpeg with `libmp3lame`, plus [synthetic benchmark tests](../experiments/README.md). To run the encoder tests locally:
 
 ```sh
 cargo test --offline --locked --test mp3_ffmpeg -- --ignored
